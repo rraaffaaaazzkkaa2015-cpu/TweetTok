@@ -1,0 +1,151 @@
+// TweetTok server - Node.js murni, tanpa npm install. Jalankan: node server.js
+const http=require('http'),fs=require('fs'),path=require('path'),crypto=require('crypto'),os=require('os'),{execFile}=require('child_process');
+const PORT=+process.env.PORT||3000,HOST=process.env.HOST||'0.0.0.0';
+const DIR=process.env.DATA_DIR||process.env.RAILWAY_VOLUME_MOUNT_PATH||path.join(__dirname,'data'),UP=path.join(DIR,'uploads'),DBF=path.join(DIR,'db.json');
+fs.mkdirSync(UP,{recursive:true});
+let db={users:{},videos:[],msgs:[],sessions:{}};
+try{db=Object.assign(db,JSON.parse(fs.readFileSync(DBF,'utf8')))}catch(e){}
+for(const t of Object.keys(db.sessions))if(db.sessions[t].exp<Date.now())delete db.sessions[t];
+let st=null;
+const save=()=>{clearTimeout(st);st=setTimeout(()=>fs.writeFile(DBF+'.tmp',JSON.stringify(db),e=>{if(!e)fs.rename(DBF+'.tmp',DBF,()=>{})}),300)};
+const EXT={'video/mp4':'mp4','video/webm':'webm','video/quicktime':'mov','video/3gpp':'3gp','video/x-matroska':'mkv'};
+const MIME=Object.fromEntries(Object.entries(EXT).map(([a,b])=>[b,a]));
+const INDEX=[path.join(__dirname,'index.html'),path.join(__dirname,'public','index.html')].find(f=>fs.existsSync(f))||'index.html';
+const WM=path.join(__dirname,'watermark.png'),MAX=100*1024*1024,UNAME=/^(?!__)[a-z0-9_]{3,20}$/;
+const id=()=>crypto.randomBytes(8).toString('hex');
+const has=n=>Object.hasOwn(db.users,n);
+const hash=(p,s)=>crypto.scryptSync(p,s,32).toString('hex');
+const send=(r,c,o)=>{r.writeHead(c,{'Content-Type':'application/json','X-Content-Type-Options':'nosniff'});r.end(JSON.stringify(o))};
+const body=req=>new Promise((ok,no)=>{let n=0;const b=[];req.on('data',c=>{n+=c.length;if(n>1e5){no(new Error('big'));req.destroy()}else b.push(c)});req.on('end',()=>{try{ok(JSON.parse(Buffer.concat(b).toString()||'{}'))}catch(e){no(e)}});req.on('error',no)});
+const who=req=>{const s=db.sessions[(req.headers.authorization||'').slice(7)];return s&&s.exp>Date.now()?s.u:null};
+const meOf=u=>({user:u,name:db.users[u].name,bio:db.users[u].bio});
+const tries={};
+const limited=ip=>{const n=Date.now(),a=tries[ip]=(tries[ip]||[]).filter(x=>n-x<6e4);a.push(n);return a.length>10};
+const setR=(a,b,u,x)=>{[a,b].forEach(l=>{const i=l.indexOf(u);if(i>-1)l.splice(i,1)});if(x===1)a.push(u);if(x===-1)b.push(u)};
+const pub=(v,u)=>({id:v.id,user:v.user,caption:v.caption,ts:v.ts,src:'/media/'+v.file,likes:v.likes.length,dislikes:v.dislikes.length,
+  my:v.likes.includes(u)?1:v.dislikes.includes(u)?-1:0,reposted:v.reposts.includes(u),repBy:v.reposts[v.reposts.length-1]||null,
+  comments:v.comments.map(c=>({id:c.id,u:c.u,t:c.t,ts:c.ts,p:c.p,l:c.l.length,d:c.d.length,my:c.l.includes(u)?1:c.d.includes(u)?-1:0}))});
+
+function media(req,res,f){
+  if(!/^[a-f0-9]{16}\.[a-z0-9]{2,4}$/.test(f))return send(res,404,{error:'x'});
+  const fp=path.join(UP,f);
+  fs.stat(fp,(e,s)=>{
+    if(e)return send(res,404,{error:'x'});
+    const m=/bytes=(\d*)-(\d*)/.exec(req.headers.range||'');let a=0,b=s.size-1,c=200;
+    if(m){a=m[1]?+m[1]:s.size-+m[2];b=m[1]&&m[2]?Math.min(+m[2],s.size-1):s.size-1;
+      if(a>b||a>=s.size||a<0){res.writeHead(416,{'Content-Range':'bytes */'+s.size});return res.end()}c=206}
+    const h={'Content-Type':MIME[path.extname(f).slice(1)]||'video/mp4','Accept-Ranges':'bytes','Content-Length':b-a+1,'Cache-Control':'public,max-age=86400'};
+    if(c==206)h['Content-Range']=`bytes ${a}-${b}/${s.size}`;
+    res.writeHead(c,h);fs.createReadStream(fp,{start:a,end:b}).pipe(res);
+  });
+}
+function upload(req,res,u,q){
+  const ext=EXT[(req.headers['content-type']||'').split(';')[0]];
+  if(!ext){req.resume();return send(res,415,{error:'Format video tidak didukung (mp4, webm, mov, 3gp, mkv)'})}
+  if(+req.headers['content-length']>MAX){req.resume();return send(res,413,{error:'Maksimal 100 MB'})}
+  const f=id()+'.'+ext,fp=path.join(UP,f),ws=fs.createWriteStream(fp);let n=0,bad=false;
+  ws.on('error',()=>{});
+  req.on('data',c=>{n+=c.length;if(n>MAX&&!bad){bad=true;req.unpipe(ws);ws.destroy();fs.unlink(fp,()=>{});send(res,413,{error:'Maksimal 100 MB'});req.resume()}});
+  req.on('aborted',()=>{ws.destroy();fs.unlink(fp,()=>{})});
+  req.pipe(ws);
+  ws.on('finish',()=>{if(bad||n===0)return;
+    const v={id:id(),user:u,caption:String(q.get('caption')||'').slice(0,200),file:f,ts:Date.now(),likes:[],dislikes:[],reposts:[],comments:[]};
+    db.videos.push(v);save();send(res,200,{video:pub(v,u)})});
+}
+function dl(res,v,q){
+  const src=path.join(UP,v.file),ext=path.extname(v.file).slice(1),out=path.join(UP,'wm_'+v.id+'.mp4');
+  const serve=(f,e)=>{res.writeHead(200,{'Content-Type':MIME[e]||'video/mp4','Content-Disposition':`attachment; filename="tweettok-${v.id}.${e}"`});fs.createReadStream(f).pipe(res)};
+  if(!q.get('wm'))return serve(src,ext);
+  const done=()=>q.get('check')?send(res,200,{ok:1}):serve(out,'mp4');
+  if(fs.existsSync(out))return done();
+  if(!fs.existsSync(WM))return send(res,501,{error:'File watermark.png tidak ditemukan di folder server'});
+  execFile('ffprobe',['-v','error','-select_streams','v:0','-show_entries','stream=width,height','-of','csv=p=0',src],{timeout:30000},(pe,so)=>{
+    const [w,h]=String(so).trim().split(',').map(Number);
+    if(pe||!w||!h)return send(res,501,{error:'Watermark butuh ffmpeg. Di Termux: pkg install ffmpeg'});
+    const s=Math.max(32,Math.round(Math.min(w,h)*0.13/2)*2),mg=Math.round(s*0.35);
+    const fc=`[1:v]scale=${s}:${s},format=rgba,colorchannelmixer=aa=0.92[w];[0:v][w]overlay=W-w-${mg}:H-h-${mg}`;
+    execFile('ffmpeg',['-y','-i',src,'-i',WM,'-filter_complex',fc,'-c:a','aac','-movflags','+faststart',out],{timeout:180000},e=>{
+      if(e){fs.unlink(out,()=>{});return send(res,501,{error:'Watermark butuh ffmpeg. Di Termux: pkg install ffmpeg'})}
+      done()});
+  });
+}
+
+http.createServer(async(req,res)=>{try{
+  const url=new URL(req.url,'http://x'),p=url.pathname,m=req.method,P=p.split('/');
+  if(m==='GET'&&p==='/'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-cache'});return fs.createReadStream(INDEX).pipe(res)}
+  if(m==='GET'&&P[1]==='media')return media(req,res,P[2]||'');
+  if(p==='/api/signup'||p==='/api/login'){
+    if(m!=='POST')return send(res,405,{});
+    const ip=String(req.headers['x-forwarded-for']||req.socket.remoteAddress).split(',')[0];
+    if(limited(ip))return send(res,429,{error:'Terlalu banyak percobaan, tunggu 1 menit'});
+    const b=await body(req),n=String(b.username||'').toLowerCase(),pw=String(b.password||'');
+    if(p==='/api/signup'){
+      if(!UNAME.test(n))return send(res,400,{error:'Nama pengguna 3-20 huruf kecil, angka, atau _'});
+      if(pw.length<6||pw.length>100)return send(res,400,{error:'Sandi minimal 6 karakter'});
+      if(has(n))return send(res,409,{error:'Nama pengguna sudah dipakai'});
+      const salt=id();db.users[n]={name:n,bio:'',salt,h:hash(pw,salt),ts:Date.now()};
+    }else{
+      const x=has(n)&&db.users[n];
+      if(!x||!crypto.timingSafeEqual(Buffer.from(hash(pw,x.salt)),Buffer.from(x.h)))return send(res,401,{error:'Nama pengguna atau sandi salah'});
+    }
+    const t=crypto.randomBytes(32).toString('hex');db.sessions[t]={u:n,exp:Date.now()+30*864e5};save();
+    return send(res,200,{token:t,me:meOf(n)});
+  }
+  const u=who(req);
+  if(p==='/api/search'){
+    const q=String(url.searchParams.get('q')||'').trim().toLowerCase().slice(0,50);
+    if(!q)return send(res,200,{users:[],videos:[]});
+    const users=Object.entries(db.users).filter(([k,x])=>k.includes(q)||x.name.toLowerCase().includes(q)).slice(0,20).map(([k,x])=>({user:k,name:x.name,videos:db.videos.filter(v=>v.user===k).length}));
+    const videos=db.videos.filter(v=>v.caption.toLowerCase().includes(q)||v.user.includes(q)).slice(-30).reverse().map(v=>pub(v,u));
+    return send(res,200,{users,videos});
+  }
+  if(P[2]==='users'&&P[3]){
+    const n=decodeURIComponent(P[3]).toLowerCase();if(!has(n))return send(res,404,{error:'Pengguna tidak ditemukan'});
+    const x=db.users[n];return send(res,200,{user:n,name:x.name,bio:x.bio,videos:db.videos.filter(v=>v.user===n).slice(-50).reverse().map(v=>pub(v,u))});
+  }
+  if(p==='/api/feed')return send(res,200,{videos:db.videos.slice(-100).reverse().map(v=>pub(v,u))});
+  if(P[2]==='dl'){const v=db.videos.find(x=>x.id===P[3]);return v?dl(res,v,url.searchParams):send(res,404,{error:'Video tidak ditemukan'})}
+  if(!u)return send(res,401,{error:'Masuk dulu'});
+  if(p==='/api/me'){
+    if(m==='GET')return send(res,200,{me:meOf(u)});
+    const b=await body(req);db.users[u].name=String(b.name||'').trim().slice(0,20)||u;db.users[u].bio=String(b.bio||'').slice(0,80);save();
+    return send(res,200,{me:meOf(u)});
+  }
+  if(p==='/api/logout'){delete db.sessions[(req.headers.authorization||'').slice(7)];save();return send(res,200,{})}
+  if(p==='/api/upload'&&m==='POST')return upload(req,res,u,url.searchParams);
+  if(P[2]==='videos'&&m==='POST'){
+    const v=db.videos.find(x=>x.id===P[3]);if(!v)return send(res,404,{error:'Video tidak ditemukan'});
+    const b=await body(req),a=P[4];
+    if(a==='react')setR(v.likes,v.dislikes,u,+b.v);
+    else if(a==='repost'){const i=v.reposts.indexOf(u);if(b.on&&i<0)v.reposts.push(u);if(!b.on&&i>-1)v.reposts.splice(i,1)}
+    else if(a==='comments'&&P.length===5){
+      const t=String(b.text||'').trim().slice(0,300);if(!t)return send(res,400,{error:'Komentar kosong'});
+      const par=b.p&&v.comments.find(c=>c.id===b.p&&!c.p);
+      v.comments.push({id:id(),u,t,ts:Date.now(),p:par?par.id:null,l:[],d:[]});
+    }else if(a==='comments'&&P[6]==='react'){
+      const c=v.comments.find(c=>c.id===P[5]);if(!c)return send(res,404,{error:'Komentar tidak ada'});setR(c.l,c.d,u,+b.v);
+    }else return send(res,404,{error:'Tidak ditemukan'});
+    save();return send(res,200,{video:pub(v,u)});
+  }
+  if(P[2]==='chats'){
+    if(!P[3]){
+      const c=Object.create(null);
+      db.msgs.forEach(x=>{if(x.f!==u&&x.to!==u)return;const w=x.f===u?x.to:x.f;c[w]=c[w]||{with:w,unread:0};c[w].last=x.t;c[w].ts=x.ts;if(x.to===u&&!x.r)c[w].unread++});
+      return send(res,200,{chats:Object.values(c).sort((a,b)=>b.ts-a.ts)});
+    }
+    const w=decodeURIComponent(P[3]).toLowerCase();
+    if(!has(w)||w===u)return send(res,404,{error:'Pengguna tidak ditemukan'});
+    if(m==='POST'){
+      const t=String((await body(req)).text||'').trim().slice(0,500);if(!t)return send(res,400,{error:'Pesan kosong'});
+      db.msgs.push({f:u,to:w,t,ts:Date.now(),r:false});if(db.msgs.length>20000)db.msgs.splice(0,5000);save();return send(res,200,{});
+    }
+    const l=db.msgs.filter(x=>(x.f===u&&x.to===w)||(x.f===w&&x.to===u));let ch=false;
+    l.forEach(x=>{if(x.to===u&&!x.r){x.r=true;ch=true}});if(ch)save();
+    return send(res,200,{msgs:l.slice(-200).map(x=>({f:x.f,t:x.t,ts:x.ts}))});
+  }
+  send(res,404,{error:'Tidak ditemukan'});
+}catch(e){send(res,e.message==='big'?413:400,{error:'Permintaan tidak valid'})}})
+.listen(PORT,HOST,()=>{
+  console.log('TweetTok jalan di http://localhost:'+PORT);
+  for(const l of Object.values(os.networkInterfaces()))for(const i of l)if(i.family==='IPv4'&&!i.internal)console.log('Dari HP/perangkat lain di Wi-Fi yang sama: http://'+i.address+':'+PORT);
+});
