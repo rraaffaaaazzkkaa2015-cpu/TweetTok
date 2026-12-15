@@ -3,13 +3,14 @@ const http=require('http'),fs=require('fs'),path=require('path'),crypto=require(
 const PORT=+process.env.PORT||3000,HOST=process.env.HOST||'0.0.0.0';
 const DIR=process.env.DATA_DIR||process.env.RAILWAY_VOLUME_MOUNT_PATH||path.join(__dirname,'data'),UP=path.join(DIR,'uploads'),DBF=path.join(DIR,'db.json');
 fs.mkdirSync(UP,{recursive:true});
-let db={users:{},videos:[],msgs:[],sessions:{}};
+let db={users:{},videos:[],msgs:[],sessions:{},announcements:[]};
 try{db=Object.assign(db,JSON.parse(fs.readFileSync(DBF,'utf8')))}catch(e){}
 for(const t of Object.keys(db.sessions))if(db.sessions[t].exp<Date.now())delete db.sessions[t];
 let st=null;
 const save=()=>{clearTimeout(st);st=setTimeout(()=>fs.writeFile(DBF+'.tmp',JSON.stringify(db),e=>{if(!e)fs.rename(DBF+'.tmp',DBF,()=>{})}),300)};
 const EXT={'video/mp4':'mp4','video/webm':'webm','video/quicktime':'mov','video/3gpp':'3gp','video/x-matroska':'mkv'};
 const MIME=Object.fromEntries(Object.entries(EXT).map(([a,b])=>[b,a]));
+MIME.jpg='image/jpeg';MIME.png='image/png';MIME.webp='image/webp';
 const INDEX=[path.join(__dirname,'index.html'),path.join(__dirname,'public','index.html')].find(f=>fs.existsSync(f))||'index.html';
 const WM=path.join(__dirname,'watermark.png'),MAX=100*1024*1024,UNAME=/^(?!__)[a-z0-9_]{3,20}$/;
 const id=()=>crypto.randomBytes(8).toString('hex');
@@ -17,14 +18,18 @@ const has=n=>Object.hasOwn(db.users,n);
 const hash=(p,s)=>crypto.scryptSync(p,s,32).toString('hex');
 const send=(r,c,o)=>{r.writeHead(c,{'Content-Type':'application/json','X-Content-Type-Options':'nosniff'});r.end(JSON.stringify(o))};
 const body=req=>new Promise((ok,no)=>{let n=0;const b=[];req.on('data',c=>{n+=c.length;if(n>1e5){no(new Error('big'));req.destroy()}else b.push(c)});req.on('end',()=>{try{ok(JSON.parse(Buffer.concat(b).toString()||'{}'))}catch(e){no(e)}});req.on('error',no)});
+const raw=(req,max)=>new Promise((ok,no)=>{let n=0;const b=[];req.on('data',c=>{n+=c.length;if(n>max){no(new Error('big'));req.destroy()}else b.push(c)});req.on('end',()=>ok(Buffer.concat(b)));req.on('error',no)});
 const who=req=>{const s=db.sessions[(req.headers.authorization||'').slice(7)];return s&&s.exp>Date.now()?s.u:null};
-const meOf=u=>({user:u,name:db.users[u].name,bio:db.users[u].bio});
+const DEV_CODE=process.env.DEV_CODE||'';
+const isV=u=>has(u)&&!!(db.users[u].verified||db.users[u].dev);
+const isB=u=>has(u)&&!!db.users[u].banned;
+const meOf=u=>({user:u,name:db.users[u].name,bio:db.users[u].bio,dev:!!db.users[u].dev,vf:isV(u),admin:!!db.users[u].admin,av:!!db.users[u].avatar});
 const tries={};
 const limited=ip=>{const n=Date.now(),a=tries[ip]=(tries[ip]||[]).filter(x=>n-x<6e4);a.push(n);return a.length>10};
 const setR=(a,b,u,x)=>{[a,b].forEach(l=>{const i=l.indexOf(u);if(i>-1)l.splice(i,1)});if(x===1)a.push(u);if(x===-1)b.push(u)};
-const pub=(v,u)=>({id:v.id,user:v.user,caption:v.caption,ts:v.ts,src:'/media/'+v.file,likes:v.likes.length,dislikes:v.dislikes.length,
+const pub=(v,u)=>({id:v.id,user:v.user,caption:v.caption,ts:v.ts,vf:isV(v.user),src:'/media/'+v.file,likes:v.likes.length,dislikes:v.dislikes.length,
   my:v.likes.includes(u)?1:v.dislikes.includes(u)?-1:0,reposted:v.reposts.includes(u),repBy:v.reposts[v.reposts.length-1]||null,
-  comments:v.comments.map(c=>({id:c.id,u:c.u,t:c.t,ts:c.ts,p:c.p,l:c.l.length,d:c.d.length,my:c.l.includes(u)?1:c.d.includes(u)?-1:0}))});
+  comments:v.comments.map(c=>({id:c.id,u:c.u,vf:isV(c.u),t:c.t,ts:c.ts,p:c.p,l:c.l.length,d:c.d.length,my:c.l.includes(u)?1:c.d.includes(u)?-1:0}))});
 
 function media(req,res,f){
   if(!/^[a-f0-9]{16}\.[a-z0-9]{2,4}$/.test(f))return send(res,404,{error:'x'});
@@ -74,6 +79,14 @@ http.createServer(async(req,res)=>{try{
   const url=new URL(req.url,'http://x'),p=url.pathname,m=req.method,P=p.split('/');
   if(m==='GET'&&p==='/'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-cache'});return fs.createReadStream(INDEX).pipe(res)}
   if(m==='GET'&&P[1]==='media')return media(req,res,P[2]||'');
+  if(m==='GET'&&P[1]==='avatar'){
+    const n=decodeURIComponent(P[2]||'').toLowerCase(),x=has(n)&&db.users[n];
+    if(!x||!x.avatar||x.banned){res.writeHead(404,{'Cache-Control':'public,max-age=30'});return res.end()}
+    const et='"'+x.avatar+'"';
+    if(req.headers['if-none-match']===et){res.writeHead(304,{ETag:et});return res.end()}
+    res.writeHead(200,{'Content-Type':MIME[path.extname(x.avatar).slice(1)]||'image/jpeg',ETag:et,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});
+    return fs.createReadStream(path.join(UP,x.avatar)).on('error',()=>res.end()).pipe(res);
+  }
   if(p==='/api/signup'||p==='/api/login'){
     if(m!=='POST')return send(res,405,{});
     const ip=String(req.headers['x-forwarded-for']||req.socket.remoteAddress).split(',')[0];
@@ -83,27 +96,28 @@ http.createServer(async(req,res)=>{try{
       if(!UNAME.test(n))return send(res,400,{error:'Nama pengguna 3-20 huruf kecil, angka, atau _'});
       if(pw.length<6||pw.length>100)return send(res,400,{error:'Sandi minimal 6 karakter'});
       if(has(n))return send(res,409,{error:'Nama pengguna sudah dipakai'});
-      const salt=id();db.users[n]={name:n,bio:'',salt,h:hash(pw,salt),ts:Date.now()};
+      const salt=id();db.users[n]={name:n,bio:'',salt,h:hash(pw,salt),ts:Date.now(),annRead:Date.now()};
     }else{
       const x=has(n)&&db.users[n];
       if(!x||!crypto.timingSafeEqual(Buffer.from(hash(pw,x.salt)),Buffer.from(x.h)))return send(res,401,{error:'Nama pengguna atau sandi salah'});
+      if(x.banned)return send(res,403,{error:'Akun ini diblokir oleh Dev'});
     }
     const t=crypto.randomBytes(32).toString('hex');db.sessions[t]={u:n,exp:Date.now()+30*864e5};save();
     return send(res,200,{token:t,me:meOf(n)});
   }
-  const u=who(req);
+  const u=who(req),dv=!!(u&&db.users[u]&&db.users[u].dev),adm=!!(u&&db.users[u]&&(db.users[u].dev||db.users[u].admin));
   if(p==='/api/search'){
     const q=String(url.searchParams.get('q')||'').trim().toLowerCase().slice(0,50);
     if(!q)return send(res,200,{users:[],videos:[]});
-    const users=Object.entries(db.users).filter(([k,x])=>k.includes(q)||x.name.toLowerCase().includes(q)).slice(0,20).map(([k,x])=>({user:k,name:x.name,videos:db.videos.filter(v=>v.user===k).length}));
-    const videos=db.videos.filter(v=>v.caption.toLowerCase().includes(q)||v.user.includes(q)).slice(-30).reverse().map(v=>pub(v,u));
+    const users=Object.entries(db.users).filter(([k,x])=>(adm||!x.banned)&&(k.includes(q)||x.name.toLowerCase().includes(q))).slice(0,20).map(([k,x])=>({user:k,vf:isV(k),name:x.name,videos:db.videos.filter(v=>v.user===k).length}));
+    const videos=db.videos.filter(v=>(adm||!isB(v.user))&&(v.caption.toLowerCase().includes(q)||v.user.includes(q))).slice(-30).reverse().map(v=>pub(v,u));
     return send(res,200,{users,videos});
   }
   if(P[2]==='users'&&P[3]){
-    const n=decodeURIComponent(P[3]).toLowerCase();if(!has(n))return send(res,404,{error:'Pengguna tidak ditemukan'});
-    const x=db.users[n];return send(res,200,{user:n,name:x.name,bio:x.bio,videos:db.videos.filter(v=>v.user===n).slice(-50).reverse().map(v=>pub(v,u))});
+    const n=decodeURIComponent(P[3]).toLowerCase();if(!has(n)||(db.users[n].banned&&!adm))return send(res,404,{error:'Pengguna tidak ditemukan'});
+    const x=db.users[n];return send(res,200,{user:n,name:x.name,bio:x.bio,vf:isV(n),dev:!!x.dev,admin:!!x.admin,...(adm?{verified:!!x.verified,banned:!!x.banned}:{}),videos:db.videos.filter(v=>v.user===n).slice(-50).reverse().map(v=>pub(v,u))});
   }
-  if(p==='/api/feed')return send(res,200,{videos:db.videos.slice(-100).reverse().map(v=>pub(v,u))});
+  if(p==='/api/feed')return send(res,200,{videos:db.videos.filter(v=>adm||!isB(v.user)).slice(-100).reverse().map(v=>pub(v,u))});
   if(P[2]==='dl'){const v=db.videos.find(x=>x.id===P[3]);return v?dl(res,v,url.searchParams):send(res,404,{error:'Video tidak ditemukan'})}
   if(!u)return send(res,401,{error:'Masuk dulu'});
   if(p==='/api/me'){
@@ -111,7 +125,73 @@ http.createServer(async(req,res)=>{try{
     const b=await body(req);db.users[u].name=String(b.name||'').trim().slice(0,20)||u;db.users[u].bio=String(b.bio||'').slice(0,80);save();
     return send(res,200,{me:meOf(u)});
   }
+  if(p==='/api/me/avatar'&&m==='POST'){
+    const buf=await raw(req,600*1024);let ext=null;
+    if(buf.length>12){
+      if(buf[0]===0xff&&buf[1]===0xd8&&buf[2]===0xff)ext='jpg';
+      else if(buf.slice(0,4).equals(Buffer.from([0x89,0x50,0x4e,0x47])))ext='png';
+      else if(buf.slice(0,4).toString()==='RIFF'&&buf.slice(8,12).toString()==='WEBP')ext='webp';
+    }
+    if(!ext)return send(res,415,{error:'Foto harus JPG, PNG, atau WebP (maks 600 KB)'});
+    const f=id()+'.'+ext,old=db.users[u].avatar;
+    fs.writeFileSync(path.join(UP,f),buf);db.users[u].avatar=f;if(old)fs.unlink(path.join(UP,old),()=>{});
+    save();return send(res,200,{me:meOf(u)});
+  }
+  if(p==='/api/me/avatar/remove'&&m==='POST'){
+    const old=db.users[u].avatar;delete db.users[u].avatar;if(old)fs.unlink(path.join(UP,old),()=>{});
+    save();return send(res,200,{me:meOf(u)});
+  }
   if(p==='/api/logout'){delete db.sessions[(req.headers.authorization||'').slice(7)];save();return send(res,200,{})}
+  if(p==='/api/dev/claim'&&m==='POST'){
+    const ip=String(req.headers['x-forwarded-for']||req.socket.remoteAddress).split(',')[0];
+    if(limited(ip))return send(res,429,{error:'Terlalu banyak percobaan, tunggu 1 menit'});
+    const code=String((await body(req)).code||'');
+    if(!DEV_CODE||code.length!==DEV_CODE.length||!crypto.timingSafeEqual(Buffer.from(code),Buffer.from(DEV_CODE)))return send(res,403,{error:'Kode Dev salah'});
+    db.users[u].dev=true;save();return send(res,200,{me:meOf(u)});
+  }
+  if(p==='/api/announcements'&&m==='GET'){
+    const r=db.users[u].annRead||0;
+    return send(res,200,{items:db.announcements.slice(-30).reverse().map(a=>({id:a.id,title:a.title,text:a.text,ts:a.ts,by:a.by,unread:a.ts>r})),unread:db.announcements.filter(a=>a.ts>r).length});
+  }
+  if(p==='/api/announcements/read'&&m==='POST'){db.users[u].annRead=Date.now();save();return send(res,200,{})}
+  if(p==='/api/admin/announce'&&m==='POST'){
+    if(!dv)return send(res,403,{error:'Khusus Dev'});
+    const b=await body(req),text=String(b.text||'').trim().slice(0,500),title=String(b.title||'').trim().slice(0,60);
+    if(!text)return send(res,400,{error:'Isi pengumuman kosong'});
+    const a={id:id(),title,text,ts:Date.now(),by:u};
+    db.announcements.push(a);if(db.announcements.length>100)db.announcements.shift();
+    db.users[u].annRead=a.ts;save();
+    return send(res,200,{recipients:Object.keys(db.users).length-1});
+  }
+  if(p==='/api/admin/announce/delete'&&m==='POST'){
+    if(!dv)return send(res,403,{error:'Khusus Dev'});
+    const b=await body(req);db.announcements=db.announcements.filter(a=>a.id!==b.id);save();return send(res,200,{});
+  }
+  if(p==='/api/admin/users'&&m==='GET'){
+    if(!adm)return send(res,403,{error:'Khusus Dev atau Admin'});
+    const q=String(url.searchParams.get('q')||'').trim().toLowerCase().slice(0,30);
+    const users=Object.entries(db.users).filter(([k,x])=>!q||k.includes(q)||x.name.toLowerCase().includes(q)).sort((a,b)=>(b[1].ts||0)-(a[1].ts||0)).slice(0,50)
+      .map(([k,x])=>({user:k,name:x.name,vf:isV(k),verified:!!x.verified,dev:!!x.dev,admin:!!x.admin,banned:!!x.banned,videos:db.videos.filter(v=>v.user===k).length}));
+    return send(res,200,{users,stats:{users:Object.keys(db.users).length,videos:db.videos.length,banned:Object.values(db.users).filter(x=>x.banned).length}});
+  }
+  if(P[2]==='admin'&&m==='POST'){
+    if(!adm)return send(res,403,{error:'Khusus Dev atau Admin'});
+    const b=await body(req),t=String(b.user||'').toLowerCase();
+    if(!has(t))return send(res,404,{error:'Pengguna tidak ditemukan'});
+    if(P[3]==='verify'){if(!dv)return send(res,403,{error:'Khusus Dev'});db.users[t].verified=!!b.on}
+    else if(P[3]==='role'){
+      if(!dv)return send(res,403,{error:'Khusus Dev'});
+      if(db.users[t].dev)return send(res,400,{error:'Dev sudah punya semua akses'});
+      db.users[t].admin=!!b.on;
+    }else if(P[3]==='ban'){
+      if(t===u)return send(res,400,{error:'Tidak bisa memblokir diri sendiri'});
+      if(db.users[t].dev)return send(res,400,{error:'Dev tidak bisa diblokir'});
+      if(db.users[t].admin&&!dv)return send(res,403,{error:'Hanya Dev yang bisa memblokir Admin'});
+      db.users[t].banned=!!b.on;
+      if(b.on)for(const k of Object.keys(db.sessions))if(db.sessions[k].u===t)delete db.sessions[k];
+    }else return send(res,404,{error:'Tidak ditemukan'});
+    save();return send(res,200,{});
+  }
   if(p==='/api/upload'&&m==='POST')return upload(req,res,u,url.searchParams);
   if(P[2]==='videos'&&m==='POST'){
     const v=db.videos.find(x=>x.id===P[3]);if(!v)return send(res,404,{error:'Video tidak ditemukan'});
@@ -124,13 +204,18 @@ http.createServer(async(req,res)=>{try{
       v.comments.push({id:id(),u,t,ts:Date.now(),p:par?par.id:null,l:[],d:[]});
     }else if(a==='comments'&&P[6]==='react'){
       const c=v.comments.find(c=>c.id===P[5]);if(!c)return send(res,404,{error:'Komentar tidak ada'});setR(c.l,c.d,u,+b.v);
+    }else if(a==='delete'){
+      if(v.user!==u&&!adm)return send(res,403,{error:'Tidak diizinkan'});
+      db.videos=db.videos.filter(x=>x!==v);
+      fs.unlink(path.join(UP,v.file),()=>{});fs.unlink(path.join(UP,'wm_'+v.id+'.mp4'),()=>{});
+      save();return send(res,200,{});
     }else return send(res,404,{error:'Tidak ditemukan'});
     save();return send(res,200,{video:pub(v,u)});
   }
   if(P[2]==='chats'){
     if(!P[3]){
       const c=Object.create(null);
-      db.msgs.forEach(x=>{if(x.f!==u&&x.to!==u)return;const w=x.f===u?x.to:x.f;c[w]=c[w]||{with:w,unread:0};c[w].last=x.t;c[w].ts=x.ts;if(x.to===u&&!x.r)c[w].unread++});
+      db.msgs.forEach(x=>{if(x.f!==u&&x.to!==u)return;const w=x.f===u?x.to:x.f;c[w]=c[w]||{with:w,unread:0,vf:isV(w)};c[w].last=x.t;c[w].ts=x.ts;if(x.to===u&&!x.r)c[w].unread++});
       return send(res,200,{chats:Object.values(c).sort((a,b)=>b.ts-a.ts)});
     }
     const w=decodeURIComponent(P[3]).toLowerCase();
