@@ -3,11 +3,12 @@ const http=require('http'),fs=require('fs'),path=require('path'),crypto=require(
 const PORT=+process.env.PORT||3000,HOST=process.env.HOST||'0.0.0.0';
 const DIR=process.env.DATA_DIR||process.env.RAILWAY_VOLUME_MOUNT_PATH||path.join(__dirname,'data'),UP=path.join(DIR,'uploads'),DBF=path.join(DIR,'db.json');
 fs.mkdirSync(UP,{recursive:true});
-let db={users:{},videos:[],msgs:[],sessions:{},announcements:[]};
+let db={users:{},videos:[],msgs:[],sessions:{},announcements:[],ipBans:{}};
 try{db=Object.assign(db,JSON.parse(fs.readFileSync(DBF,'utf8')))}catch(e){}
 for(const t of Object.keys(db.sessions))if(db.sessions[t].exp<Date.now())delete db.sessions[t];
 let st=null;
 const save=()=>{clearTimeout(st);st=setTimeout(()=>fs.writeFile(DBF+'.tmp',JSON.stringify(db),e=>{if(!e)fs.rename(DBF+'.tmp',DBF,()=>{})}),300)};
+if(!db.secret){db.secret=crypto.randomBytes(16).toString('hex');save()}
 const EXT={'video/mp4':'mp4','video/webm':'webm','video/quicktime':'mov','video/3gpp':'3gp','video/x-matroska':'mkv'};
 const MIME=Object.fromEntries(Object.entries(EXT).map(([a,b])=>[b,a]));
 MIME.jpg='image/jpeg';MIME.png='image/png';MIME.webp='image/webp';
@@ -20,14 +21,24 @@ const send=(r,c,o)=>{r.writeHead(c,{'Content-Type':'application/json','X-Content
 const body=req=>new Promise((ok,no)=>{let n=0;const b=[];req.on('data',c=>{n+=c.length;if(n>1e5){no(new Error('big'));req.destroy()}else b.push(c)});req.on('end',()=>{try{ok(JSON.parse(Buffer.concat(b).toString()||'{}'))}catch(e){no(e)}});req.on('error',no)});
 const raw=(req,max)=>new Promise((ok,no)=>{let n=0;const b=[];req.on('data',c=>{n+=c.length;if(n>max){no(new Error('big'));req.destroy()}else b.push(c)});req.on('end',()=>ok(Buffer.concat(b)));req.on('error',no)});
 const who=req=>{const s=db.sessions[(req.headers.authorization||'').slice(7)];return s&&s.exp>Date.now()?s.u:null};
+const isFol=(a,b)=>!!(a&&has(a)&&Array.isArray(db.users[a].following)&&db.users[a].following.includes(b));
+const nFol=u=>Object.values(db.users).filter(x=>Array.isArray(x.following)&&x.following.includes(u)).length;
+const fols=u=>Array.isArray(db.users[u].following)?db.users[u].following:(db.users[u].following=[]);
+const ipOf=req=>String(req.headers['x-real-ip']||req.socket.remoteAddress||'').trim();
+const privIp=ip=>!ip||/^(::1$|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::ffff:(127\.|10\.|192\.168\.)|fc|fd|fe80)/i.test(ip);
+const ipH=ip=>crypto.createHash('sha256').update(db.secret+ip).digest('hex').slice(0,24);
+const noteIp=(u,ip)=>{const x=db.users[u];if(!x||privIp(ip))return;const h=ipH(ip),L=x.ips||(x.ips=[]);if(L[0]===h)return;const i=L.indexOf(h);if(i>-1)L.splice(i,1);L.unshift(h);if(L.length>5)L.pop();save()};
+const norm=s=>String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+const kind_ips=X=>(X.ips||[]).length;
+const newCode=()=>{const A='ABCDEFGHJKMNPQRSTUVWXYZ23456789';let s='';for(let i=0;i<8;i++)s+=A[crypto.randomInt(A.length)];return s.slice(0,4)+'-'+s.slice(4)};
 const DEV_CODE=process.env.DEV_CODE||'';
 const isV=u=>has(u)&&!!(db.users[u].verified||db.users[u].dev);
 const isB=u=>has(u)&&!!db.users[u].banned;
-const meOf=u=>({user:u,name:db.users[u].name,bio:db.users[u].bio,dev:!!db.users[u].dev,vf:isV(u),admin:!!db.users[u].admin,av:!!db.users[u].avatar});
+const meOf=u=>({user:u,name:db.users[u].name,bio:db.users[u].bio,dev:!!db.users[u].dev,vf:isV(u),admin:!!db.users[u].admin,av:!!db.users[u].avatar,followers:nFol(u),following:(db.users[u].following||[]).length});
 const tries={};
 const limited=ip=>{const n=Date.now(),a=tries[ip]=(tries[ip]||[]).filter(x=>n-x<6e4);a.push(n);return a.length>10};
 const setR=(a,b,u,x)=>{[a,b].forEach(l=>{const i=l.indexOf(u);if(i>-1)l.splice(i,1)});if(x===1)a.push(u);if(x===-1)b.push(u)};
-const pub=(v,u)=>({id:v.id,user:v.user,caption:v.caption,ts:v.ts,vf:isV(v.user),src:'/media/'+v.file,likes:v.likes.length,dislikes:v.dislikes.length,
+const pub=(v,u)=>({id:v.id,user:v.user,caption:v.caption,ts:v.ts,vf:isV(v.user),fl:isFol(u,v.user),src:'/media/'+v.file,likes:v.likes.length,dislikes:v.dislikes.length,
   my:v.likes.includes(u)?1:v.dislikes.includes(u)?-1:0,reposted:v.reposts.includes(u),repBy:v.reposts[v.reposts.length-1]||null,
   comments:v.comments.map(c=>({id:c.id,u:c.u,vf:isV(c.u),t:c.t,ts:c.ts,p:c.p,l:c.l.length,d:c.d.length,my:c.l.includes(u)?1:c.d.includes(u)?-1:0}))});
 
@@ -89,23 +100,29 @@ http.createServer(async(req,res)=>{try{
   }
   if(p==='/api/signup'||p==='/api/login'){
     if(m!=='POST')return send(res,405,{});
-    const ip=String(req.headers['x-forwarded-for']||req.socket.remoteAddress).split(',')[0];
+    const ip=ipOf(req);
     if(limited(ip))return send(res,429,{error:'Terlalu banyak percobaan, tunggu 1 menit'});
     const b=await body(req),n=String(b.username||'').toLowerCase(),pw=String(b.password||'');
     if(p==='/api/signup'){
+      if(!privIp(ip)&&db.ipBans[ipH(ip)])return send(res,403,{error:'Pendaftaran akun baru dari jaringan ini diblokir. Hubungi Dev atau Admin.',ipban:true});
       if(!UNAME.test(n))return send(res,400,{error:'Nama pengguna 3-20 huruf kecil, angka, atau _'});
       if(pw.length<6||pw.length>100)return send(res,400,{error:'Sandi minimal 6 karakter'});
       if(has(n))return send(res,409,{error:'Nama pengguna sudah dipakai'});
-      const salt=id();db.users[n]={name:n,bio:'',salt,h:hash(pw,salt),ts:Date.now(),annRead:Date.now()};
+      const salt=id();db.users[n]={name:n,bio:'',salt,h:hash(pw,salt),ts:Date.now(),annRead:Date.now()};noteIp(n,ip);
     }else{
       const x=has(n)&&db.users[n];
       if(!x||!crypto.timingSafeEqual(Buffer.from(hash(pw,x.salt)),Buffer.from(x.h)))return send(res,401,{error:'Nama pengguna atau sandi salah'});
-      if(x.banned)return send(res,403,{error:'Akun ini diblokir oleh Dev'});
+      if(x.banned){
+        const bn=x.ban||{kind:'permanent'},c=norm(b.code);
+        if(bn.kind==='code'&&bn.code&&c&&c===norm(bn.code)){delete x.banned;delete x.ban;save()}
+        else return send(res,403,{error:bn.kind==='code'?'Akun ini diblokir. Masukkan kode pemulihan dari Dev jika kamu punya.':bn.kind==='ip'?'Akun dan jaringanmu diblokir. Hanya Dev atau Admin yang bisa memulihkannya.':'Akun ini diblokir permanen. Hanya Dev atau Admin yang bisa memulihkannya.',ban:bn.kind});
+      }
+      noteIp(n,ip);
     }
     const t=crypto.randomBytes(32).toString('hex');db.sessions[t]={u:n,exp:Date.now()+30*864e5};save();
     return send(res,200,{token:t,me:meOf(n)});
   }
-  const u=who(req),dv=!!(u&&db.users[u]&&db.users[u].dev),adm=!!(u&&db.users[u]&&(db.users[u].dev||db.users[u].admin));
+  const u=who(req),dv=!!(u&&db.users[u]&&db.users[u].dev),adm=!!(u&&db.users[u]&&(db.users[u].dev||db.users[u].admin));if(u)noteIp(u,ipOf(req));
   if(p==='/api/search'){
     const q=String(url.searchParams.get('q')||'').trim().toLowerCase().slice(0,50);
     if(!q)return send(res,200,{users:[],videos:[]});
@@ -113,11 +130,20 @@ http.createServer(async(req,res)=>{try{
     const videos=db.videos.filter(v=>(adm||!isB(v.user))&&(v.caption.toLowerCase().includes(q)||v.user.includes(q))).slice(-30).reverse().map(v=>pub(v,u));
     return send(res,200,{users,videos});
   }
+  if(P[2]==='users'&&P[3]&&P[4]==='follows'){
+    const n=decodeURIComponent(P[3]).toLowerCase();
+    if(!has(n))return send(res,404,{error:'Pengguna tidak ditemukan'});
+    const names=url.searchParams.get('t')==='following'?(db.users[n].following||[]):Object.entries(db.users).filter(([k,x])=>Array.isArray(x.following)&&x.following.includes(n)).map(([k])=>k);
+    return send(res,200,{users:names.filter(k=>has(k)&&(adm||!db.users[k].banned)).slice(0,100).map(k=>({user:k,name:db.users[k].name,vf:isV(k)}))});
+  }
   if(P[2]==='users'&&P[3]){
     const n=decodeURIComponent(P[3]).toLowerCase();if(!has(n)||(db.users[n].banned&&!adm))return send(res,404,{error:'Pengguna tidak ditemukan'});
-    const x=db.users[n];return send(res,200,{user:n,name:x.name,bio:x.bio,vf:isV(n),dev:!!x.dev,admin:!!x.admin,...(adm?{verified:!!x.verified,banned:!!x.banned}:{}),videos:db.videos.filter(v=>v.user===n).slice(-50).reverse().map(v=>pub(v,u))});
+    const x=db.users[n];return send(res,200,{user:n,name:x.name,bio:x.bio,vf:isV(n),dev:!!x.dev,admin:!!x.admin,followers:nFol(n),following:(x.following||[]).length,fl:isFol(u,n),...(adm?{verified:!!x.verified,banned:!!x.banned,ban:x.banned?(x.ban||{kind:'permanent'}):null}:{}),videos:db.videos.filter(v=>v.user===n).slice(-50).reverse().map(v=>pub(v,u))});
   }
-  if(p==='/api/feed')return send(res,200,{videos:db.videos.filter(v=>adm||!isB(v.user)).slice(-100).reverse().map(v=>pub(v,u))});
+  if(p==='/api/feed'){
+    const fo=url.searchParams.get('f')==='1',fl=fo&&u?fols(u):[];
+    return send(res,200,{videos:db.videos.filter(v=>(adm||!isB(v.user))&&(!fo||fl.includes(v.user))).slice(-100).reverse().map(v=>pub(v,u))});
+  }
   if(P[2]==='dl'){const v=db.videos.find(x=>x.id===P[3]);return v?dl(res,v,url.searchParams):send(res,404,{error:'Video tidak ditemukan'})}
   if(!u)return send(res,401,{error:'Masuk dulu'});
   if(p==='/api/me'){
@@ -141,9 +167,26 @@ http.createServer(async(req,res)=>{try{
     const old=db.users[u].avatar;delete db.users[u].avatar;if(old)fs.unlink(path.join(UP,old),()=>{});
     save();return send(res,200,{me:meOf(u)});
   }
+  if(p==='/api/follow'&&m==='POST'){
+    const b=await body(req),t=String(b.user||'').toLowerCase();
+    if(!has(t)||db.users[t].banned)return send(res,404,{error:'Pengguna tidak ditemukan'});
+    if(t===u)return send(res,400,{error:'Tidak bisa mengikuti diri sendiri'});
+    const L=fols(u),i=L.indexOf(t);
+    if(b.on&&i<0){if(L.length>=2000)return send(res,400,{error:'Batas mengikuti tercapai'});L.push(t)}
+    if(!b.on&&i>-1)L.splice(i,1);
+    save();return send(res,200,{followers:nFol(t),following:L.length,fl:L.includes(t)});
+  }
+  if(p==='/api/restore'&&m==='POST'){
+    if(limited(ipOf(req)))return send(res,429,{error:'Terlalu banyak percobaan, tunggu 1 menit'});
+    const c=norm((await body(req)).code);
+    const t=c.length>=8&&Object.keys(db.users).find(k=>{const x=db.users[k];return x.banned&&x.ban&&x.ban.kind==='code'&&x.ban.code&&norm(x.ban.code)===c});
+    if(!t)return send(res,404,{error:'Kode tidak valid atau sudah dipakai'});
+    delete db.users[t].banned;delete db.users[t].ban;save();
+    return send(res,200,{user:t});
+  }
   if(p==='/api/logout'){delete db.sessions[(req.headers.authorization||'').slice(7)];save();return send(res,200,{})}
   if(p==='/api/dev/claim'&&m==='POST'){
-    const ip=String(req.headers['x-forwarded-for']||req.socket.remoteAddress).split(',')[0];
+    const ip=ipOf(req);
     if(limited(ip))return send(res,429,{error:'Terlalu banyak percobaan, tunggu 1 menit'});
     const code=String((await body(req)).code||'');
     if(!DEV_CODE||code.length!==DEV_CODE.length||!crypto.timingSafeEqual(Buffer.from(code),Buffer.from(DEV_CODE)))return send(res,403,{error:'Kode Dev salah'});
@@ -167,11 +210,25 @@ http.createServer(async(req,res)=>{try{
     if(!dv)return send(res,403,{error:'Khusus Dev'});
     const b=await body(req);db.announcements=db.announcements.filter(a=>a.id!==b.id);save();return send(res,200,{});
   }
+  if(p==='/api/admin/stats'&&m==='GET'){
+    if(!adm)return send(res,403,{error:'Khusus Dev atau Admin'});
+    const now=Date.now(),day=864e5,us=Object.values(db.users);let bytes=0;
+    try{for(const f of fs.readdirSync(UP))try{bytes+=fs.statSync(path.join(UP,f)).size}catch(e){}}catch(e){}
+    return send(res,200,{users:us.length,newUsers:us.filter(x=>now-(x.ts||0)<day).length,videos:db.videos.length,newVideos:db.videos.filter(v=>now-v.ts<day).length,
+      comments:db.videos.reduce((a,v)=>a+v.comments.length,0),messages:db.msgs.length,banned:us.filter(x=>x.banned).length,admins:us.filter(x=>x.dev||x.admin).length,
+      verified:us.filter(x=>x.verified||x.dev).length,announcements:db.announcements.length,storageMB:+(bytes/1048576).toFixed(1)});
+  }
+  if(p==='/api/admin/videos'&&m==='GET'){
+    if(!adm)return send(res,403,{error:'Khusus Dev atau Admin'});
+    const q=String(url.searchParams.get('q')||'').trim().toLowerCase().slice(0,50);
+    return send(res,200,{videos:db.videos.filter(v=>!q||v.user.includes(q)||v.caption.toLowerCase().includes(q)).slice(-60).reverse()
+      .map(v=>({id:v.id,user:v.user,vf:isV(v.user),banned:isB(v.user),caption:v.caption,ts:v.ts,src:'/media/'+v.file,likes:v.likes.length,dislikes:v.dislikes.length,comments:v.comments.length,reposts:v.reposts.length}))});
+  }
   if(p==='/api/admin/users'&&m==='GET'){
     if(!adm)return send(res,403,{error:'Khusus Dev atau Admin'});
     const q=String(url.searchParams.get('q')||'').trim().toLowerCase().slice(0,30);
     const users=Object.entries(db.users).filter(([k,x])=>!q||k.includes(q)||x.name.toLowerCase().includes(q)).sort((a,b)=>(b[1].ts||0)-(a[1].ts||0)).slice(0,50)
-      .map(([k,x])=>({user:k,name:x.name,vf:isV(k),verified:!!x.verified,dev:!!x.dev,admin:!!x.admin,banned:!!x.banned,videos:db.videos.filter(v=>v.user===k).length}));
+      .map(([k,x])=>({user:k,name:x.name,vf:isV(k),verified:!!x.verified,dev:!!x.dev,admin:!!x.admin,banned:!!x.banned,ban:x.banned?(x.ban||{kind:'permanent'}):null,videos:db.videos.filter(v=>v.user===k).length}));
     return send(res,200,{users,stats:{users:Object.keys(db.users).length,videos:db.videos.length,banned:Object.values(db.users).filter(x=>x.banned).length}});
   }
   if(P[2]==='admin'&&m==='POST'){
@@ -187,8 +244,16 @@ http.createServer(async(req,res)=>{try{
       if(t===u)return send(res,400,{error:'Tidak bisa memblokir diri sendiri'});
       if(db.users[t].dev)return send(res,400,{error:'Dev tidak bisa diblokir'});
       if(db.users[t].admin&&!dv)return send(res,403,{error:'Hanya Dev yang bisa memblokir Admin'});
-      db.users[t].banned=!!b.on;
-      if(b.on)for(const k of Object.keys(db.sessions))if(db.sessions[k].u===t)delete db.sessions[k];
+      const X=db.users[t];
+      for(const h of Object.keys(db.ipBans))if(db.ipBans[h].user===t)delete db.ipBans[h];
+      if(b.on){
+        const kind=['code','permanent','ip'].includes(b.kind)?b.kind:'code';
+        X.banned=true;X.ban={kind,ts:Date.now(),by:u};
+        if(kind==='code')X.ban.code=newCode();
+        if(kind==='ip')for(const h of (X.ips||[]))db.ipBans[h]={user:t,ts:Date.now(),by:u};
+        for(const k of Object.keys(db.sessions))if(db.sessions[k].u===t)delete db.sessions[k];
+      }else{delete X.banned;delete X.ban}
+      save();return send(res,200,{ban:X.ban||null,ips:kind_ips(X)});
     }else return send(res,404,{error:'Tidak ditemukan'});
     save();return send(res,200,{});
   }
@@ -226,7 +291,7 @@ http.createServer(async(req,res)=>{try{
     }
     const l=db.msgs.filter(x=>(x.f===u&&x.to===w)||(x.f===w&&x.to===u));let ch=false;
     l.forEach(x=>{if(x.to===u&&!x.r){x.r=true;ch=true}});if(ch)save();
-    return send(res,200,{msgs:l.slice(-200).map(x=>({f:x.f,t:x.t,ts:x.ts}))});
+    return send(res,200,{vf:isV(w),msgs:l.slice(-200).map(x=>({f:x.f,t:x.t,ts:x.ts}))});
   }
   send(res,404,{error:'Tidak ditemukan'});
 }catch(e){send(res,e.message==='big'?413:400,{error:'Permintaan tidak valid'})}})

@@ -213,9 +213,40 @@ nav button{position:relative}
 .ann b{display:block}.ann small{color:var(--muted)}
 .ann p{margin-top:6px;white-space:pre-wrap;line-height:1.4;word-break:break-word}
 .ann.new b::after{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#ff3b5c;margin-left:6px}
+#ftabs{position:fixed;left:0;right:0;top:calc(20px + env(safe-area-inset-top,0px));display:flex;justify-content:center;gap:22px;z-index:3;pointer-events:none}
+#ftabs button{pointer-events:auto;color:#ffffffb3;font-weight:700;font-size:17px;padding:6px 2px;border-bottom:2px solid transparent;text-shadow:0 1px 3px #0008}
+#ftabs button.act{color:#fff;border-color:#fff}
+.fw{position:relative;width:48px;height:58px;margin-bottom:4px}
+.fw .ca{width:48px;height:48px;border:2px solid #fff;font-size:20px}
+.rail .fw .fp{position:absolute;left:50%;bottom:0;transform:translateX(-50%);width:22px;height:22px;border-radius:50%;background:var(--acc);color:#06201e;display:grid;place-items:center;cursor:pointer}
+.fw .fp svg{width:14px;height:14px}
+.edb.fol{background:var(--acc);color:#06201e;border-color:var(--acc)}
+.stats div{cursor:pointer}
+#chp{position:fixed;left:0;right:0;top:0;height:100%;z-index:9;background:var(--sheet);color:var(--text);display:none;flex-direction:column;padding-top:env(safe-area-inset-top,0px)}
+#chp.open{display:flex}
+.ch-h{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid rgba(128,128,160,.25);flex:none}
+.ch-u{display:flex;align-items:center;gap:10px;font-size:17px;cursor:pointer;min-width:0}
+.ch-u .ca{width:36px;height:36px;font-size:16px;flex:none}
+#chp .chat{flex:1;min-height:0;overflow-y:auto;padding:14px 16px;gap:8px}
+.ch-in{display:flex;gap:10px;align-items:center;padding:10px 12px calc(10px + env(safe-area-inset-bottom,0px));border-top:1px solid rgba(128,128,160,.25);flex:none}
+.ch-in input{flex:1;border-radius:24px;background:var(--line);border:0;padding:12px 16px}
+.ptabs{display:flex;gap:8px;overflow-x:auto;margin:12px 0;scrollbar-width:none}
+.ptabs button{flex:none;padding:9px 16px;border-radius:20px;background:var(--line);font-weight:700;color:var(--text)}
+.ptabs button.act{background:var(--acc);color:#06201e}
+.sg{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+.sg div{background:var(--line);border-radius:12px;padding:14px}
+.sg b{display:block;font-size:24px}.sg span{color:var(--muted);font-size:13px}
+.vr2{display:flex;gap:12px;align-items:flex-start;background:var(--line);border-radius:14px;padding:10px;margin-top:10px}
+.vr2 video{width:64px;height:86px;object-fit:cover;border-radius:8px;background:#000;flex:none}
+.vr2 .vx{flex:1;min-width:0}.vr2 p{margin:4px 0;word-break:break-word}.vr2 small{color:var(--muted)}
+#dvp input{margin-bottom:4px}
+.bi{background:rgba(255,107,107,.13);border-radius:10px;padding:10px;margin-top:10px}
+.bi small{display:block;color:var(--muted);margin-top:4px}
+.bc{display:flex;align-items:center;gap:10px;margin-top:6px}
+.bc code{font-size:20px;font-weight:700;letter-spacing:2px}
 </style></head><body>
-<div id="feed"></div><div id="srch"></div><div id="inbox"></div><div id="prof"></div><div id="edp"></div><div id="dvp"></div>
-<button id="sbtn" onclick="openSearch()" aria-label="Cari"></button>
+<div id="feed"></div><div id="srch"></div><div id="inbox"></div><div id="prof"></div><div id="edp"></div><div id="dvp"></div><div id="chp"></div>
+<button id="sbtn" onclick="openSearch()" aria-label="Cari"></button><div id="ftabs"></div>
 <nav></nav><div class="back" id="back" onclick="closeSheet()"></div><div class="sheet" id="sheet" role="dialog"></div><div id="toast"></div>
 <script>const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -226,14 +257,14 @@ const I={up:ic(UP),down:ic(UP,1),cm:ic('M21 12a8 8 0 0 1-11.6 7.1L3 21l1.9-5.4A8
 const VB='<svg class="vb" viewBox="0 0 24 24" aria-label="Terverifikasi"><circle cx="12" cy="12" r="10" fill="#1d9bf0"/><path d="M7 12.5l3.2 3.2L17 9" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',vbf=f=>f?VB:'';
 let tok='';try{tok=localStorage.getItem('tt_tok')||''}catch(e){}
 let me=null,vids=[],activeId=null,cur=null,afterAuth=null,chT=null,chW=null;
-const api=async(p,j,m)=>{const h={};if(tok)h.Authorization='Bearer '+tok;if(j)h['Content-Type']='application/json';const r=await fetch(p,{method:m||(j?'POST':'GET'),headers:h,body:j?JSON.stringify(j):undefined}),d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Terjadi kesalahan');return d};
+const api=async(p,j,m)=>{const h={};if(tok)h.Authorization='Bearer '+tok;if(j)h['Content-Type']='application/json';const r=await fetch(p,{method:m||(j?'POST':'GET'),headers:h,body:j?JSON.stringify(j):undefined}),d=await r.json().catch(()=>({}));if(!r.ok){const er=new Error(d.error||'Terjadi kesalahan');er.data=d;throw er}return d};
 const V=id=>vids.find(v=>v.id==id),sel=id=>document.querySelector('.post[data-id="'+id+'"]');
 const AVV={},avImg=u=>`<img src="/avatar/${encodeURIComponent(u)}${AVV[u]?'?v='+AVV[u]:''}" alt="" loading="lazy" onerror="this.remove()">`;
 const av=u=>`<div class="ca" style="background:hsl(${[...u].reduce((a,c)=>a+c.charCodeAt(0),0)*37%360} 50% 42%)">${esc(u[0].toUpperCase())}${avImg(u)}</div>`;
 const ago=t=>{const s=(Date.now()-t)/1e3;return s<60?'baru saja':s<3600?Math.floor(s/60)+' mnt':s<86400?Math.floor(s/3600)+' j':Math.floor(s/86400)+' h'};
 function toast(t){const e=$('#toast');e.textContent=t;e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',2400)}
 function open_(h,c){$('#sheet').innerHTML=h;$('#back').className='back open'+(c?' clear':'');$('#sheet').className='sheet open'+(c?' cs':'')}
-function closeSheet(){clearInterval(chT);chW=null;$('#back').classList.remove('open');$('#sheet').classList.remove('open');if($('#inbox').classList.contains('open'))drawInbox()}
+function closeSheet(){$('#back').classList.remove('open');$('#sheet').classList.remove('open');if($('#inbox').classList.contains('open'))drawInbox()}
 const need=fn=>me?fn():openAuth(fn);
 const OV=['#srch','#inbox','#prof'];
 const hideOv=()=>OV.forEach(s=>$(s).classList.remove('open'));
@@ -245,18 +276,18 @@ function viewPost(id){hideAll();const s=sel(id);if(s)s.scrollIntoView()}
 function go(){closeSheet();hideAll();$('#feed').scrollTo({top:0,behavior:'smooth'})}
 
 /* Akun */
-function openAuth(fn){afterAuth=fn||null;open_(`<h2>Masuk ke TweetTok</h2><p class="mut">Nama pengguna 3-20 huruf kecil, angka, atau _. Sandi minimal 6 karakter.</p><input id="un" placeholder="nama_pengguna" autocapitalize="none" autocomplete="username" maxlength="20"><input id="pw" type="password" placeholder="Sandi" autocomplete="current-password"><button class="cta" onclick="auth('login')">Masuk</button><button class="opt" onclick="auth('signup')"><i>${I.plus}</i><span>Buat akun baru</span></button>`)}
-async function auth(k){try{const r=await api('/api/'+k,{username:$('#un').value.trim(),password:$('#pw').value});tok=r.token;try{localStorage.setItem('tt_tok',tok)}catch(e){}me=r.me;closeSheet();toast('Halo, @'+me.user+'!');await loadFeed();pollNB();const f=afterAuth;afterAuth=null;f&&f()}catch(e){toast(e.message)}}
-function logout(){api('/api/logout',{}).catch(()=>{});tok='';me=null;try{localStorage.removeItem('tt_tok')}catch(e){}closeSheet();hideAll();loadFeed();upNB(0);toast('Kamu sudah keluar')}
+function openAuth(fn){afterAuth=fn||null;open_(`<h2>Masuk ke TweetTok</h2><p class="mut">Nama pengguna 3-20 huruf kecil, angka, atau _. Sandi minimal 6 karakter.</p><input id="un" placeholder="nama_pengguna" autocapitalize="none" autocomplete="username" maxlength="20"><input id="pw" type="password" placeholder="Sandi" autocomplete="current-password"><div id="bn"></div><button class="cta" onclick="auth('login')">Masuk</button><button class="opt" onclick="auth('signup')"><i>${I.plus}</i><span>Buat akun baru</span></button>`)}
+async function auth(k){try{const r=await api('/api/'+k,{username:$('#un').value.trim(),password:$('#pw').value,code:$('#bc')?$('#bc').value:undefined});tok=r.token;try{localStorage.setItem('tt_tok',tok)}catch(e){}me=r.me;closeSheet();toast('Halo, @'+me.user+'!');await loadFeed();pollNB();const f=afterAuth;afterAuth=null;f&&f()}catch(e){banMsg(e)}}
+function logout(){feedMode=0;renderTabs();api('/api/logout',{}).catch(()=>{});tok='';me=null;try{localStorage.removeItem('tt_tok')}catch(e){}closeSheet();hideAll();loadFeed();upNB(0);toast('Kamu sudah keluar')}
 
 /* Feed */
-const railH=v=>`<div class="rail"><button class="${v.my==1?'on':''}" onclick="react('${v.id}',1)"><i>${I.up}</i>${fmt(v.likes)}</button><button class="${v.my==-1?'off':''}" onclick="react('${v.id}',-1)"><i>${I.down}</i>${fmt(v.dislikes)}</button><button onclick="openComments('${v.id}')"><i>${I.cm}</i>${v.comments.length}</button><button onclick="openDownload('${v.id}')"><i>${I.dl}</i>Unduh</button><button class="shb" data-id="${v.id}" onclick="shClick('${v.id}')"><i>${I.sh}</i>Bagikan</button></div>`;
+const railH=v=>`<div class="rail"><div class="fw"><div onclick="openUser('${v.user}')">${av(v.user)}</div>${(me&&me.user===v.user)||v.fl?'':`<span class="fp" role="button" aria-label="Ikuti" onclick="follow('${v.user}',true)">${I.plus}</span>`}</div><button class="${v.my==1?'on':''}" onclick="react('${v.id}',1)"><i>${I.up}</i>${fmt(v.likes)}</button><button class="${v.my==-1?'off':''}" onclick="react('${v.id}',-1)"><i>${I.down}</i>${fmt(v.dislikes)}</button><button onclick="openComments('${v.id}')"><i>${I.cm}</i>${v.comments.length}</button><button onclick="openDownload('${v.id}')"><i>${I.dl}</i>Unduh</button><button class="shb" data-id="${v.id}" onclick="shClick('${v.id}')"><i>${I.sh}</i>Bagikan</button></div>`;
 const infoH=v=>`<div class="info">${v.repBy?`<div class="rb">${av(v.repBy)}<span>${esc(v.repBy)} Memosting ulang</span></div>`:''}<h3>@${esc(v.user)}${vbf(v.vf)}</h3><p>${esc(v.caption)}</p></div>`;
 const sec=v=>`<section class="post" data-id="${v.id}"><video src="${v.src}" loop playsinline preload="metadata"></video><div class="shade"></div><div class="tap" onclick="toggle('${v.id}')"></div><div class="pi">${I.play}</div>${infoH(v)}${railH(v)}</section>`;
-async function loadFeed(){try{vids=(await api('/api/feed')).videos}catch(e){toast(e.message)}paint()}
+async function loadFeed(){try{vids=(await api('/api/feed'+(feedMode?'?f=1':''))).videos}catch(e){toast(e.message)}paint()}
 function paint(){const f=$('#feed');let n=$('#none');
-  if(!vids.length){if(!n)f.innerHTML='<section class="post" id="none"><div class="emp" style="padding-top:40vh">Belum ada video di TweetTok.<br>Jadi yang pertama upload lewat tombol +</div></section>';return}
-  if(n)n.remove();let prev=null;
+  if(!vids.length){f.innerHTML=`<section class="post" id="none"><div class="emp" style="padding-top:40vh">${feedMode?(me?'Belum ada video dari akun yang kamu ikuti.<br>Cari akun dan ketuk Ikuti.':'Masuk untuk melihat video dari akun yang kamu ikuti.'):'Belum ada video di TweetTok.<br>Jadi yang pertama upload lewat tombol +'}</div></section>`;return}
+  if(n)n.remove();[...f.querySelectorAll('.post[data-id]')].forEach(s=>{if(!vids.some(v=>v.id==s.dataset.id))s.remove()});let prev=null;
   vids.forEach(v=>{let ex=sel(v.id);if(ex){ex.querySelector('.rail').outerHTML=railH(v);ex.querySelector('.info').outerHTML=infoH(v)}else{const t=document.createElement('div');t.innerHTML=sec(v);ex=t.firstElementChild;prev?prev.after(ex):f.prepend(ex)}prev=ex});watch()}
 let IO=null;
 function watch(){if(IO)IO.disconnect();IO=new IntersectionObserver(es=>es.forEach(e=>{const s=e.target,v=s.querySelector('video');
@@ -319,8 +350,8 @@ async function openUser(n){if(me&&n==me.user)return openProfile();try{pu=await a
 function drawProfile(){const o=pu,y=$('#prof').scrollTop,n=o?o.name:me.name,h=o?o.user:me.user,bio=o?o.bio:me.bio,mine=o?o.videos:vids.filter(v=>v.user==me.user),
   L=o?[mine]:[mine,vids.filter(v=>v.reposted),vids.filter(v=>v.my==1)],T=o?[I.grid]:[I.grid,I.rep,I.up],E=['Belum ada video.','Belum ada repost.','Belum ada video yang kamu like.'],l=L[ptab]||[],likes=mine.reduce((a,v)=>a+v.likes,0);
   $('#prof').innerHTML=`<div class="pt">${o?`<button onclick="$('#prof').classList.remove('open')" aria-label="Kembali">${I.back}</button><div><button onclick="openChat('${h}')" aria-label="Kirim pesan">${I.cm}</button></div>`:`<button onclick="editProfile()" aria-label="Edit profil">${I.edit}</button><div><button onclick="inviteF()" aria-label="Undang teman">${I.add}</button><button onclick="profMenu()" aria-label="Menu">${I.menu}</button></div>`}</div>
-<div class="ph"><div><h1>${esc(n)}${vbf(o?o.vf:me.vf)}</h1><div class="hd">@${esc(h)}${tagOf(o||me)}</div><div class="stats"><div><b>${mine.length}</b><span>Video</span></div><div><b>${o?'-':L[1].length}</b><span>Repost</span></div><div><b>${fmt(likes)}</b><span>Suka</span></div></div></div><div class="avw"><div class="avc">${esc(n[0].toUpperCase())}${avImg(h)}</div>${o?'':`<button class="addb" onclick="openUpload()" aria-label="Upload">${I.plus}</button>`}</div></div>
-<div class="bio">${esc(bio)||'<span class="mut">Belum ada bio.</span>'}</div>${o?'':'<button class="edb" onclick="editProfile()">Edit profil</button>'}${o&&me&&(me.dev||me.admin)&&!o.dev?`<div class="adm">${me.dev?`<button class="edb" onclick="adminV('${h}',${!o.verified})">${o.verified?'Cabut centang biru':'Beri centang biru'}</button><button class="edb" onclick="adminR('${h}',${!o.admin})">${o.admin?'Cabut Admin':'Jadikan Admin'}</button>`:''}${me.dev||!o.admin?`<button class="edb" onclick="adminB('${h}',${!o.banned})">${o.banned?'Buka blokir':'Blokir akun'}</button>`:''}</div>`:''}
+<div class="ph"><div><h1>${esc(n)}${vbf(o?o.vf:me.vf)}</h1><div class="hd">@${esc(h)}${tagOf(o||me)}</div><div class="stats"><div onclick="openFollows('${h}','following')"><b>${fmt(o?o.following:me.following)}</b><span>Mengikuti</span></div><div onclick="openFollows('${h}','followers')"><b>${fmt(o?o.followers:me.followers)}</b><span>Pengikut</span></div><div><b>${fmt(likes)}</b><span>Suka</span></div></div></div><div class="avw"><div class="avc">${esc(n[0].toUpperCase())}${avImg(h)}</div>${o?'':`<button class="addb" onclick="openUpload()" aria-label="Upload">${I.plus}</button>`}</div></div>
+<div class="bio">${esc(bio)||'<span class="mut">Belum ada bio.</span>'}</div>${o?`<button class="edb ${o.fl?'':'fol'}" onclick="follow('${h}',${!o.fl})">${o.fl?'Mengikuti':'Ikuti'}</button>`:'<button class="edb" onclick="editProfile()">Edit profil</button>'}${o&&me&&(me.dev||me.admin)&&!o.dev?`<div class="adm">${me.dev?`<button class="edb" onclick="adminV('${h}',${!o.verified})">${o.verified?'Cabut centang biru':'Beri centang biru'}</button><button class="edb" onclick="adminR('${h}',${!o.admin})">${o.admin?'Cabut Admin':'Jadikan Admin'}</button>`:''}${me.dev||!o.admin?`<button class="edb" onclick="adminB('${h}',${!o.banned})">${o.banned?'Buka blokir':'Blokir akun'}</button>`:''}</div>`:''}
 <div class="tabs">${T.map((t,i)=>`<button class="${i==ptab?'act':''}" onclick="ptab=${i};drawProfile()">${t}</button>`).join('')}</div>
 ${l.length?`<div class="grid">${l.map((v,i)=>thumb(v,"viewP("+i+")")).join('')}</div>`:`<div class="emp">${E[ptab]}</div>`}`;window._pl=l;$('#prof').scrollTop=y}
 function viewP(i){viewVideo(window._pl[i])}
@@ -344,7 +375,7 @@ function pickPhoto(inp){const f=inp.files[0];inp.value='';if(!f)return;const im=
 async function rmPhoto(){try{me=(await api('/api/me/avatar/remove',{})).me;AVV[me.user]=Date.now();drawEdit();toast('Foto dihapus')}catch(e){toast(e.message)}}
 async function saveP(){try{me=(await api('/api/me',{name:$('#en').value,bio:$('#eb').value})).me;closeSheet();drawProfile()}catch(e){toast(e.message)}}
 async function inviteF(){try{await navigator.clipboard.writeText(location.origin);toast('Tautan undangan disalin')}catch(e){toast(location.origin)}}
-function profMenu(){open_(`<h2>Menu</h2>${me.dev||me.admin?`<button class="opt" onclick="openPanel()"><i>${I.user}</i><span>Panel ${me.dev?'Dev':'Admin'}<small>Kelola pengguna</small></span></button>`:''}${me.dev?'':`<button class="opt" onclick="devPrompt()"><i>${I.user}</i><span>Kode Dev<small>Khusus pemilik aplikasi</small></span></button>`}<button class="opt" onclick="logout()"><i>${I.out}</i>Keluar</button>`)}
+function profMenu(){open_(`<h2>Menu</h2><button class="opt" onclick="openAccount()"><i>${I.user}</i><span>Akun<small>Pulihkan akun dengan kode</small></span></button>${me.dev||me.admin?`<button class="opt" onclick="openPanel()"><i>${I.user}</i><span>Panel ${me.dev?'Dev':'Admin'}<small>Kelola pengguna</small></span></button>`:''}${me.dev?'':`<button class="opt" onclick="devPrompt()"><i>${I.user}</i><span>Kode Dev<small>Khusus pemilik aplikasi</small></span></button>`}<button class="opt" onclick="logout()"><i>${I.out}</i>Keluar</button>`)}
 function devPrompt(){open_(`<h2>Kode Dev</h2><input id="dc" type="password" placeholder="Kode rahasia Dev" autocomplete="off"><button class="cta" onclick="claimDev()">Aktifkan</button>`)}
 async function claimDev(){try{me=(await api('/api/dev/claim',{code:$('#dc').value})).me;closeSheet();drawProfile();loadFeed();toast('Kamu sekarang Dev')}catch(e){toast(e.message)}}
 let ANN={items:[],unread:0},annShown=0;
@@ -355,18 +386,46 @@ async function markAnn(){try{await api('/api/announcements/read',{});await pollN
 async function openAnns(){await loadAnn();open_(`<h2>Pengumuman</h2>${ANN.items.map(a=>annItem(a,me&&me.dev)).join('')||'<p class="mut">Belum ada pengumuman.</p>'}`);markAnn()}
 function popAnn(){if(!me||!ANN.unread||$('#sheet').classList.contains('open')||$('#edp').classList.contains('open'))return;const un=ANN.items.filter(a=>a.unread);if(!un.length||annShown>=un[0].ts)return;annShown=un[0].ts;open_(`<h2>${un.length>1?un.length+' pengumuman baru':'Pengumuman baru'}</h2>${un.map(a=>annItem(a)).join('')}<button class="cta" onclick="closeSheet()">Mengerti</button>`);markAnn()}
 function openAnnForm(){open_(`<h2>Kirim pengumuman</h2><p class="mut">Pesan ini muncul untuk semua akun TweetTok.</p><input id="at" placeholder="Judul (opsional)" maxlength="60"><textarea id="ax" rows="5" placeholder="Isi pengumuman..." maxlength="500"></textarea><button class="cta" onclick="sendAnn()">Kirim ke semua akun</button>`)}
-async function sendAnn(){const text=$('#ax').value.trim();if(!text)return toast('Isi pengumuman dulu');if(!confirm('Kirim pengumuman ini ke semua akun TweetTok?'))return;try{const r=await api('/api/admin/announce',{title:$('#at').value,text});closeSheet();toast('Terkirim ke '+r.recipients+' akun');loadAnn()}catch(e){toast(e.message)}}
-async function delAnn(id){if(!confirm('Hapus pengumuman ini untuk semua orang?'))return;try{await api('/api/admin/announce/delete',{id});openAnns()}catch(e){toast(e.message)}}
+async function sendAnn(){const text=$('#ax').value.trim();if(!text)return toast('Isi pengumuman dulu');if(!confirm('Kirim pengumuman ini ke semua akun TweetTok?'))return;try{const r=await api('/api/admin/announce',{title:$('#at').value,text});closeSheet();toast('Terkirim ke '+r.recipients+' akun');if($('#dvp').classList.contains('open')&&PTAB==3)panelTab(3);else loadAnn()}catch(e){toast(e.message)}}
+async function delAnn(id){if(!confirm('Hapus pengumuman ini untuk semua orang?'))return;try{await api('/api/admin/announce/delete',{id});if($('#dvp').classList.contains('open')&&PTAB==3)panelTab(3);else openAnns()}catch(e){toast(e.message)}}
+let feedMode=0;
+function renderTabs(){$('#ftabs').innerHTML=`<button class="${feedMode?'':'act'}" onclick="setMode(0)">Untuk Anda</button><button class="${feedMode?'act':''}" onclick="setMode(1)">Mengikuti</button>`}
+async function setMode(m){if(m&&!me)return openAuth(()=>setMode(1));if(m===feedMode)return;feedMode=m;renderTabs();$('#feed').scrollTop=0;await loadFeed()}
+function follow(u,on){need(async()=>{try{const r=await api('/api/follow',{user:u,on});vids.forEach(v=>{if(v.user==u)v.fl=r.fl});me.following=r.following;if(pu&&pu.user==u){pu.fl=r.fl;pu.followers=r.followers}paint();if($('#prof').classList.contains('open'))drawProfile();toast(on?'Kamu mengikuti @'+u:'Berhenti mengikuti @'+u)}catch(e){toast(e.message)}})}
+async function openFollows(u,t){try{const r=await api('/api/users/'+encodeURIComponent(u)+'/follows?t='+t);open_(`<h2>${t=='following'?'Mengikuti':'Pengikut'}</h2>${r.users.map(x=>`<div class="ir" onclick="closeSheet();openUser('${x.user}')"><div class="iav">${av(x.user)}</div><div class="itx"><div class="itt">${esc(x.name)}${vbf(x.vf)}</div><div class="its"><i>@${esc(x.user)}</i></div></div></div>`).join('')||'<p class="mut">Belum ada.</p>'}`)}catch(e){toast(e.message)}}
 const tagOf=x=>x.dev?'<span class="dv">DEV</span>':x.admin?'<span class="dv">ADMIN</span>':'';
 async function adminR(u,on){try{await api('/api/admin/role',{user:u,on});pu=await api('/api/users/'+encodeURIComponent(u));drawProfile();toast(on?'Dijadikan Admin':'Admin dicabut')}catch(e){toast(e.message)}}
-let PQ='',PT=null;
-function openPanel(){closeSheet();$('#dvp').innerHTML=`<button class="eb" onclick="$('#dvp').classList.remove('open')" aria-label="Kembali">${I.back}</button><h2>Panel ${me.dev?'Dev':'Admin'}</h2><p class="mut">${me.dev?'Beri centang biru, jadikan Admin, atau blokir akun.':'Admin bisa memblokir akun dan menghapus video.'}</p>${me.dev?`<div class="chs" style="margin:0 0 12px"><button class="chip on" onclick="openAnnForm()">Kirim pengumuman</button><button class="chip" onclick="openAnns()">Riwayat</button></div>`:''}<div class="pst" id="pst"></div><input id="pqi" placeholder="Cari pengguna" autocapitalize="none" oninput="PQ=this.value;clearTimeout(PT);PT=setTimeout(loadPanel,300)"><div id="pl"></div>`;$('#dvp').classList.add('open');PQ='';loadPanel()}
-async function loadPanel(){try{const r=await api('/api/admin/users?q='+encodeURIComponent(PQ.trim())),pl=$('#pl');if(!pl)return;
-  $('#pst').innerHTML=`<div><b>${r.stats.users}</b><span>Pengguna</span></div><div><b>${r.stats.videos}</b><span>Video</span></div><div><b>${r.stats.banned}</b><span>Diblokir</span></div>`;
-  pl.innerHTML=r.users.map(u=>`<div class="pr"><div class="prt">${av(u.user)}<div class="px"><b>${esc(u.name)}${vbf(u.vf)}</b>${tagOf(u)}<small>@${esc(u.user)} · ${u.videos} video${u.banned?' · diblokir':''}</small></div></div>${u.dev?'':`<div class="chs">${me.dev?`<button class="chip ${u.verified?'on':''}" onclick="pAct('verify','${u.user}',${!u.verified})">Centang biru</button><button class="chip ${u.admin?'on':''}" onclick="pAct('role','${u.user}',${!u.admin})">Admin</button>`:''}${me.dev||!u.admin?`<button class="chip bad ${u.banned?'on':''}" onclick="pAct('ban','${u.user}',${!u.banned})">${u.banned?'Diblokir':'Blokir'}</button>`:''}</div>`}</div>`).join('')||'<div class="emp">Tidak ada pengguna.</div>'}catch(e){toast(e.message)}}
+let PQ='',PT=null,PTAB=0;
+function openPanel(){closeSheet();$('#dvp').innerHTML=`<button class="eb" onclick="$('#dvp').classList.remove('open')" aria-label="Kembali">${I.back}</button><h2>Panel ${me.dev?'Dev':'Admin'}</h2><div class="ptabs" id="ptabs"></div><div id="pc"></div>`;$('#dvp').classList.add('open');panelTab(0)}
+function panelTab(i){PTAB=i;PQ='';const T=['Ringkasan','Pengguna','Video'].concat(me.dev?['Pengumuman']:[]);
+  $('#ptabs').innerHTML=T.map((t,k)=>`<button class="${k==i?'act':''}" onclick="panelTab(${k})">${t}</button>`).join('');
+  const pc=$('#pc');
+  if(i==0){pc.innerHTML='<div class="emp">Memuat...</div>';loadStats()}
+  else if(i==1){pc.innerHTML=`<input id="pqi" placeholder="Cari pengguna" autocapitalize="none" oninput="PQ=this.value;clearTimeout(PT);PT=setTimeout(loadPanel,300)"><div id="pl"></div>`;loadPanel()}
+  else if(i==2){pc.innerHTML=`<input id="pqi" placeholder="Cari video atau pengguna" autocapitalize="none" oninput="PQ=this.value;clearTimeout(PT);PT=setTimeout(loadPVid,300)"><div id="pl"></div>`;loadPVid()}
+  else{loadAnn().then(()=>{if(PTAB!=3)return;pc.innerHTML=`<div class="chs" style="margin:0 0 12px"><button class="chip on" onclick="openAnnForm()">Kirim pengumuman</button></div>${ANN.items.map(a=>annItem(a,true)).join('')||'<p class="mut">Belum ada pengumuman.</p>'}`})}}
+async function loadStats(){try{const s=await api('/api/admin/stats');if(PTAB!=0||!$('#pc'))return;
+  const c=[['Pengguna',s.users],['Pengguna baru (24 jam)',s.newUsers],['Video',s.videos],['Video baru (24 jam)',s.newVideos],['Komentar',s.comments],['Pesan chat',s.messages],['Akun diblokir',s.banned],['Dev dan Admin',s.admins],['Centang biru',s.verified],['Pengumuman',s.announcements],['Penyimpanan',s.storageMB+' MB']];
+  $('#pc').innerHTML=`<div class="sg">${c.map(x=>`<div><b>${x[1]}</b><span>${x[0]}</span></div>`).join('')}</div>`}catch(e){toast(e.message)}}
+async function loadPanel(){try{const r=await api('/api/admin/users?q='+encodeURIComponent(PQ.trim())),pl=$('#pl');if(!pl||PTAB!=1)return;
+  pl.innerHTML=r.users.map(u=>`<div class="pr"><div class="prt">${av(u.user)}<div class="px"><b>${esc(u.name)}${vbf(u.vf)}</b>${tagOf(u)}<small>@${esc(u.user)} · ${u.videos} video${u.banned?' · diblokir':''}</small></div></div>${u.ban?banInfo(u):''}${u.dev?'':`<div class="chs">${me.dev?`<button class="chip ${u.verified?'on':''}" onclick="pAct('verify','${u.user}',${!u.verified})">Centang biru</button><button class="chip ${u.admin?'on':''}" onclick="pAct('role','${u.user}',${!u.admin})">Admin</button>`:''}${me.dev||!u.admin?(u.banned?`<button class="chip" onclick="pAct('ban','${u.user}',false)">Pulihkan</button>`:`<button class="chip bad" onclick="banSheet('${u.user}')">Blokir</button>`):''}</div>`}</div>`).join('')||'<div class="emp">Tidak ada pengguna.</div>'}catch(e){toast(e.message)}}
+async function loadPVid(){try{const r=await api('/api/admin/videos?q='+encodeURIComponent(PQ.trim())),pl=$('#pl');if(!pl||PTAB!=2)return;
+  pl.innerHTML=r.videos.map(v=>`<div class="vr2"><video src="${v.src}#t=0.1" muted playsinline preload="metadata"></video><div class="vx"><b>@${esc(v.user)}${vbf(v.vf)}</b>${v.banned?' <span class="dv">DIBLOKIR</span>':''}<p>${esc(v.caption)||'<i>Tanpa keterangan</i>'}</p><small>${ago(v.ts)} · ${v.likes} suka · ${v.dislikes} tidak suka · ${v.comments} komentar · ${v.reposts} repost</small><div class="chs"><button class="chip" onclick="pView('${v.id}')">Lihat</button><button class="chip bad on" onclick="pDel('${v.id}')">Hapus</button></div></div></div>`).join('')||'<div class="emp">Tidak ada video.</div>'}catch(e){toast(e.message)}}
+function pView(id){const v=V(id);if(!v)return toast('Video ini di luar 100 video terbaru di feed');$('#dvp').classList.remove('open');viewVideo(v)}
+async function pDel(id){if(!confirm('Hapus video ini untuk selamanya?'))return;try{await api('/api/videos/'+id+'/delete',{});vids=vids.filter(v=>v.id!=id);const s=sel(id);if(s)s.remove();paint();loadPVid();toast('Video dihapus')}catch(e){toast(e.message)}}
 async function pAct(k,u,on){if(k=='ban'&&on&&!confirm('Blokir @'+u+'?'))return;try{await api('/api/admin/'+k,{user:u,on});await loadPanel();loadFeed()}catch(e){toast(e.message)}}
 async function adminV(u,on){try{await api('/api/admin/verify',{user:u,on});pu=await api('/api/users/'+encodeURIComponent(u));drawProfile();loadFeed();toast(on?'Centang biru diberikan':'Centang biru dicabut')}catch(e){toast(e.message)}}
-async function adminB(u,on){if(on&&!confirm('Blokir @'+u+'? Akunnya tidak bisa masuk dan videonya disembunyikan.'))return;try{await api('/api/admin/ban',{user:u,on});pu=await api('/api/users/'+encodeURIComponent(u));drawProfile();loadFeed();toast(on?'Akun diblokir':'Blokir dibuka')}catch(e){toast(e.message)}}
+async function adminB(u,on){if(on)return banSheet(u);try{await api('/api/admin/ban',{user:u,on:false});pu=await api('/api/users/'+encodeURIComponent(u));drawProfile();loadFeed();toast('Blokir dibuka')}catch(e){toast(e.message)}}
+const BK={code:'Ban biasa (ada kode pemulihan)',permanent:'Ban permanen',ip:'Ban terbatas (akun + jaringan)'};
+function banInfo(u){const b=u.ban;return `<div class="bi"><b>${BK[b.kind]||'Diblokir'}</b>${b.kind==='code'?`<div class="bc"><code>${esc(b.code)}</code><button class="chip" onclick="copyText('${esc(b.code)}')">Salin kode</button></div><small>Berikan kode ini ke orangnya agar bisa memulihkan akun.</small>`:'<small>Hanya Dev atau Admin yang bisa memulihkannya.</small>'}</div>`}
+async function copyText(t){try{await navigator.clipboard.writeText(t);toast('Disalin')}catch(e){toast(t)}}
+function banSheet(u){open_(`<h2>Blokir @${esc(u)}</h2><button class="opt" onclick="doBan('${u}','code')"><i>${ic('M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3')}</i><span>Ban biasa<small>Dapat kode pemulihan yang bisa kamu berikan ke orangnya</small></span></button><button class="opt" onclick="doBan('${u}','permanent')"><i>${I.x}</i><span>Ban permanen<small>Tidak bisa dipulihkan sendiri, hanya oleh Dev atau Admin</small></span></button><button class="opt" onclick="doBan('${u}','ip')"><i>${ic('M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z')}</i><span>Ban terbatas (akun + jaringan)<small>Akun dan IP diblokir, tidak bisa daftar akun baru dari jaringan itu</small></span></button>`)}
+async function doBan(u,kind){try{const r=await api('/api/admin/ban',{user:u,on:true,kind});closeSheet();if(PTAB==1&&$('#dvp').classList.contains('open'))loadPanel();loadFeed();if(pu&&pu.user==u){pu=await api('/api/users/'+encodeURIComponent(u));if($('#prof').classList.contains('open'))drawProfile()}
+  if(r.ban&&r.ban.kind=='code')open_(`<h2>Kode pemulihan @${esc(u)}</h2><p class="mut">Berikan kode ini ke orangnya kalau kamu mau memberi kesempatan memulihkan akun. Satu kali pakai.</p><div class="bc" style="justify-content:center"><code style="font-size:28px">${esc(r.ban.code)}</code></div><button class="cta" onclick="copyText('${esc(r.ban.code)}')">Salin kode</button>`);
+  else toast(kind=='ip'?'Akun dan jaringannya diblokir ('+(r.ips||0)+' jaringan tercatat)':'Akun diblokir permanen')}catch(e){toast(e.message)}}
+function banMsg(e){const d=e.data||{};if((d.ban||d.ipban)&&$('#bn')){$('#bn').innerHTML=`<p style="color:var(--bad);margin:6px 0">${esc(e.message)}</p>${d.ban==='code'?'<input id="bc" placeholder="Kode pemulihan (contoh ABCD-1234)" autocapitalize="characters" autocomplete="off">':''}`}else toast(e.message)}
+function openAccount(){open_(`<h2>Akun</h2><p class="mut">Masuk sebagai @${esc(me.user)}.</p><div class="eh" style="padding:6px 0">Pulihkan akun yang diblokir</div><p class="mut">Punya kode pemulihan dari Dev atau Admin? Masukkan di sini untuk memulihkan akun lamamu, lalu masuk ke akun itu.</p><input id="rc" placeholder="Kode pemulihan (contoh ABCD-1234)" autocapitalize="characters" autocomplete="off"><button class="cta" onclick="doRestore()">Pulihkan akun</button><p class="mut">Akun yang diblokir permanen atau terbatas hanya bisa dipulihkan oleh Dev atau Admin.</p>`)}
+async function doRestore(){try{const r=await api('/api/restore',{code:$('#rc').value});open_(`<h2>Akun dipulihkan</h2><p>Akun <b>@${esc(r.user)}</b> sudah aktif lagi. Keluar dari akun ini, lalu masuk ke @${esc(r.user)} dengan sandinya.</p><button class="cta" onclick="logout()">Keluar sekarang</button><button class="opt" onclick="closeSheet()"><span>Nanti saja</span></button>`)}catch(e){toast(e.message)}}
 async function delVid(){if(!confirm('Hapus video ini? Tindakan ini tidak bisa dibatalkan.'))return;const id=cur;closeSheet();try{await api('/api/videos/'+id+'/delete',{});vids=vids.filter(v=>v.id!=id);const s=sel(id);if(s)s.remove();paint();toast('Video dihapus')}catch(e){toast(e.message)}}
 
 /* Chat */
@@ -378,15 +437,19 @@ async function drawInbox(){let L=[];try{L=(await api('/api/chats')).chats}catch(
   ib.scrollTop=y;upNB(L.reduce((a,c)=>a+c.unread,0)+ANN.unread)}
 function newChat(){open_(`<h2>Pesan baru</h2><input id="nu" placeholder="nama_pengguna tujuan" autocapitalize="none"><button class="cta" onclick="openChat($('#nu').value.trim().toLowerCase())">Mulai chat</button>`)}
 const bub=m=>m.map(x=>`<div class="msg ${x.f==me.user?'me':''}">${esc(x.t)}</div>`).join('')||'<p class="mut">Belum ada pesan. Sapa dulu!</p>';
-async function openChat(w){if(!w)return;need(async()=>{chW=w;clearInterval(chT);await drawChat(true);if(chW)chT=setInterval(()=>drawChat(),3000)})}
-async function drawChat(first){if(!chW)return;let m;try{m=(await api('/api/chats/'+encodeURIComponent(chW))).msgs}catch(e){if(first){toast(e.message);chW=null}return}
-  const ex=$('#ch');if(!first&&ex){if(ex.dataset.n!=m.length){ex.innerHTML=bub(m);ex.dataset.n=m.length;$('#sheet').scrollTop=1e6}return}
-  open_(`<h2>${esc(chW)}</h2><div class="chat" id="ch" data-n="${m.length}">${bub(m)}</div><div class="row"><input id="mi" placeholder="Tulis pesan..." maxlength="500" onkeydown="if(event.key=='Enter')sendM()"><button class="cta" onclick="sendM()">Kirim</button></div>`);$('#sheet').scrollTop=1e6}
-async function sendM(){const t=$('#mi').value.trim();if(!t)return;$('#mi').value='';try{await api('/api/chats/'+encodeURIComponent(chW),{text:t});await drawChat()}catch(e){toast(e.message)}}
+async function openChat(w){if(!w)return;need(async()=>{closeSheet();chW=w;clearInterval(chT);await drawChat(true);if(chW)chT=setInterval(()=>drawChat(),3000)})}
+async function drawChat(first){if(!chW)return;let m,vf=false;try{const r=await api('/api/chats/'+encodeURIComponent(chW));m=r.msgs;vf=r.vf}catch(e){if(first){toast(e.message);chW=null}return}
+  const ex=$('#ch');
+  if(!first&&ex){if(ex.dataset.n!=m.length){const bot=ex.scrollHeight-ex.scrollTop-ex.clientHeight<100;ex.innerHTML=bub(m);ex.dataset.n=m.length;if(bot)ex.scrollTop=ex.scrollHeight}return}
+  $('#chp').innerHTML=`<div class="ch-h"><button class="eb" onclick="closeChat()" aria-label="Kembali">${I.back}</button><div class="ch-u" onclick="chProfile()">${av(chW)}<b>${esc(chW)}${vbf(vf)}</b></div></div><div class="chat" id="ch" data-n="${m.length}">${bub(m)}</div><div class="ch-in"><input id="mi" placeholder="Tulis pesan..." maxlength="500" autocomplete="off" onkeydown="if(event.key=='Enter')sendM()"><button class="sb" onclick="sendM()" aria-label="Kirim">${I.send}</button></div>`;
+  $('#chp').classList.add('open');const c=$('#ch');c.scrollTop=c.scrollHeight}
+function closeChat(){clearInterval(chT);chW=null;$('#chp').classList.remove('open');if($('#inbox').classList.contains('open'))drawInbox();pollNB()}
+function chProfile(){const w=chW;closeChat();openUser(w)}
+async function sendM(){const t=$('#mi').value.trim();if(!t)return;$('#mi').value='';try{await api('/api/chats/'+encodeURIComponent(chW),{text:t});await drawChat();const c=$('#ch');if(c)c.scrollTop=c.scrollHeight}catch(e){toast(e.message)}}
 
 /* Mulai */
 $('nav').innerHTML=`<button onclick="go()"><span>${I.home}</span>Beranda</button><button onclick="openUpload()" class="plus"><span>+</span>Upload</button><button onclick="openChats()"><span>${I.cm}</span>Chat<em class="nb" id="nb" style="display:none"></em></button><button onclick="openProfile()"><span>${I.user}</span>Profil</button>`;
-$('#sbtn').innerHTML=I.search;
+$('#sbtn').innerHTML=I.search;if(window.visualViewport){const fit=()=>{const c=$('#chp');c.style.height=visualViewport.height+'px';c.style.top=visualViewport.offsetTop+'px';const k=$('#ch');if(k&&c.classList.contains('open'))k.scrollTop=k.scrollHeight};visualViewport.addEventListener('resize',fit);visualViewport.addEventListener('scroll',fit)}renderTabs();
 setInterval(()=>{pollNB();if($('#inbox').classList.contains('open')&&!$('#sheet').classList.contains('open'))drawInbox()},8000);
 setInterval(()=>{if(!$('#sheet').classList.contains('open')&&!OV.some(o=>$(o).classList.contains('open')))loadFeed()},30000);
 (async()=>{if(tok){try{me=(await api('/api/me')).me}catch(e){tok=''}}await loadFeed();pollNB();if(location.hash.startsWith('#v'))viewPost(location.hash.slice(2));else if(location.hash.startsWith('#@'))openUser(decodeURIComponent(location.hash.slice(2)))})();
