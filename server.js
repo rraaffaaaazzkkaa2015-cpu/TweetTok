@@ -1,6 +1,6 @@
 // TweetTok server - Node.js murni, tanpa npm install. Jalankan: node server.js
-const http=require('http'),fs=require('fs'),path=require('path'),crypto=require('crypto'),os=require('os'),{execFile}=require('child_process');
-const PORT=+process.env.PORT||3000,HOST=process.env.HOST||'0.0.0.0';
+const http=require('http'),fs=require('fs'),path=require('path'),crypto=require('crypto'),os=require('os'),{execFile,spawn,spawnSync}=require('child_process'),{Readable}=require('stream');
+const PORT=+process.env.PORT||+process.env.SERVER_PORT||3000,HOST=process.env.HOST||'0.0.0.0';
 const DIR=process.env.DATA_DIR||process.env.RAILWAY_VOLUME_MOUNT_PATH||path.join(__dirname,'data'),UP=path.join(DIR,'uploads'),DBF=path.join(DIR,'db.json');
 fs.mkdirSync(UP,{recursive:true});
 let db={users:{},videos:[],msgs:[],sessions:{},announcements:[],ipBans:{}};
@@ -9,6 +9,9 @@ for(const t of Object.keys(db.sessions))if(db.sessions[t].exp<Date.now())delete 
 let st=null;
 const save=()=>{clearTimeout(st);st=setTimeout(()=>fs.writeFile(DBF+'.tmp',JSON.stringify(db),e=>{if(!e)fs.rename(DBF+'.tmp',DBF,()=>{})}),300)};
 if(!db.secret){db.secret=crypto.randomBytes(16).toString('hex');save()}
+let FFMPEG='ffmpeg',FFPROBE='ffprobe';
+try{FFMPEG=require('ffmpeg-static')||FFMPEG}catch(e){}
+try{FFPROBE=require('ffprobe-static').path||FFPROBE}catch(e){}
 const EXT={'video/mp4':'mp4','video/webm':'webm','video/quicktime':'mov','video/3gpp':'3gp','video/x-matroska':'mkv'};
 const MIME=Object.fromEntries(Object.entries(EXT).map(([a,b])=>[b,a]));
 MIME.jpg='image/jpeg';MIME.png='image/png';MIME.webp='image/webp';
@@ -31,7 +34,7 @@ const noteIp=(u,ip)=>{const x=db.users[u];if(!x||privIp(ip))return;const h=ipH(i
 const norm=s=>String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
 const kind_ips=X=>(X.ips||[]).length;
 const newCode=()=>{const A='ABCDEFGHJKMNPQRSTUVWXYZ23456789';let s='';for(let i=0;i<8;i++)s+=A[crypto.randomInt(A.length)];return s.slice(0,4)+'-'+s.slice(4)};
-const DEV_CODE=process.env.DEV_CODE||'';
+const DEV_CODE=process.env.DEV_CODE||(()=>{try{return fs.readFileSync(path.join(__dirname,'dev-code.txt'),'utf8').trim()}catch(e){return ''}})();
 const isV=u=>has(u)&&!!(db.users[u].verified||db.users[u].dev);
 const isB=u=>has(u)&&!!db.users[u].banned;
 const meOf=u=>({user:u,name:db.users[u].name,bio:db.users[u].bio,dev:!!db.users[u].dev,vf:isV(u),admin:!!db.users[u].admin,av:!!db.users[u].avatar,followers:nFol(u),following:(db.users[u].following||[]).length});
@@ -42,6 +45,35 @@ const pub=(v,u)=>({id:v.id,user:v.user,caption:v.caption,ts:v.ts,vf:isV(v.user),
   my:v.likes.includes(u)?1:v.dislikes.includes(u)?-1:0,reposted:v.reposts.includes(u),repBy:v.reposts[v.reposts.length-1]||null,
   comments:v.comments.map(c=>({id:c.id,u:c.u,vf:isV(c.u),t:c.t,ts:c.ts,p:c.p,l:c.l.length,d:c.d.length,my:c.l.includes(u)?1:c.d.includes(u)?-1:0}))});
 
+const HAS_TAR=(()=>{try{return spawnSync('tar',['--version']).status===0}catch(e){return false}})();
+const EXP=new Map();let IMP={state:'idle'};
+const flush=()=>{clearTimeout(st);fs.writeFileSync(DBF,JSON.stringify(db))};
+async function runImport(base,tk){
+  IMP={state:'running',msg:'Mengunduh data dari server lama...'};
+  const tmp=path.join(DIR,'.imp');
+  try{
+    fs.rmSync(tmp,{recursive:true,force:true});fs.mkdirSync(tmp,{recursive:true});
+    const r=await fetch(base+'/api/export/'+encodeURIComponent(tk));
+    if(!r.ok)throw new Error('Token salah atau sudah kedaluwarsa');
+    await new Promise((ok,no)=>{
+      const t=spawn('tar',['-xzf','-','-C',tmp]);let err='';
+      t.stderr.on('data',d=>err+=d);t.on('error',no);
+      t.on('close',c=>c===0?ok():no(new Error('Ekstrak gagal: '+err.slice(0,120))));
+      t.stdin.on('error',()=>{});
+      Readable.fromWeb(r.body).on('error',no).pipe(t.stdin);
+    });
+    IMP.msg='Memasang data...';
+    const nd=JSON.parse(fs.readFileSync(path.join(tmp,'db.json'),'utf8'));
+    if(!nd||typeof nd.users!=='object')throw new Error('Isi cadangan tidak valid');
+    const up=path.join(tmp,'uploads');
+    if(fs.existsSync(up))for(const f of fs.readdirSync(up))fs.renameSync(path.join(up,f),path.join(UP,f));
+    db=Object.assign({users:{},videos:[],msgs:[],sessions:{},announcements:[],ipBans:{}},nd);
+    if(!db.secret)db.secret=crypto.randomBytes(16).toString('hex');
+    flush();
+    IMP={state:'done',msg:'Selesai',users:Object.keys(db.users).length,videos:db.videos.length};
+  }catch(e){IMP={state:'error',msg:String(e.message||e).slice(0,160)}}
+  finally{fs.rmSync(tmp,{recursive:true,force:true})}
+}
 function media(req,res,f){
   if(!/^[a-f0-9]{16}\.[a-z0-9]{2,4}$/.test(f))return send(res,404,{error:'x'});
   const fp=path.join(UP,f);
@@ -75,12 +107,12 @@ function dl(res,v,q){
   const done=()=>q.get('check')?send(res,200,{ok:1}):serve(out,'mp4');
   if(fs.existsSync(out))return done();
   if(!fs.existsSync(WM))return send(res,501,{error:'File watermark.png tidak ditemukan di folder server'});
-  execFile('ffprobe',['-v','error','-select_streams','v:0','-show_entries','stream=width,height','-of','csv=p=0',src],{timeout:30000},(pe,so)=>{
+  execFile(FFPROBE,['-v','error','-select_streams','v:0','-show_entries','stream=width,height','-of','csv=p=0',src],{timeout:30000},(pe,so)=>{
     const [w,h]=String(so).trim().split(',').map(Number);
     if(pe||!w||!h)return send(res,501,{error:'Watermark butuh ffmpeg. Di Termux: pkg install ffmpeg'});
     const s=Math.max(32,Math.round(Math.min(w,h)*0.13/2)*2),mg=Math.round(s*0.35);
     const fc=`[1:v]scale=${s}:${s},format=rgba,colorchannelmixer=aa=0.92[w];[0:v][w]overlay=W-w-${mg}:H-h-${mg}`;
-    execFile('ffmpeg',['-y','-i',src,'-i',WM,'-filter_complex',fc,'-c:a','aac','-movflags','+faststart',out],{timeout:180000},e=>{
+    execFile(FFMPEG,['-y','-i',src,'-i',WM,'-filter_complex',fc,'-c:a','aac','-movflags','+faststart',out],{timeout:180000},e=>{
       if(e){fs.unlink(out,()=>{});return send(res,501,{error:'Watermark butuh ffmpeg. Di Termux: pkg install ffmpeg'})}
       done()});
   });
@@ -90,6 +122,28 @@ http.createServer(async(req,res)=>{try{
   const url=new URL(req.url,'http://x'),p=url.pathname,m=req.method,P=p.split('/');
   if(m==='GET'&&p==='/'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-cache'});return fs.createReadStream(INDEX).pipe(res)}
   if(m==='GET'&&P[1]==='media')return media(req,res,P[2]||'');
+  if(m==='GET'&&P[1]==='api'&&P[2]==='export'&&P[3]){
+    const t=EXP.get(P[3]);EXP.delete(P[3]);
+    if(!t||t.exp<Date.now()||!HAS_TAR)return send(res,404,{error:'Token tidak valid atau sudah kedaluwarsa'});
+    flush();
+    res.writeHead(200,{'Content-Type':'application/gzip','Content-Disposition':'attachment; filename="tweettok-cadangan-'+new Date().toISOString().slice(0,10)+'.tar.gz"','Cache-Control':'no-store'});
+    const tr=spawn('tar',['-czf','-','-C',DIR,'--exclude=wm_*','--exclude=.imp','--exclude=*.tmp','.']);
+    tr.stdout.pipe(res);tr.on('error',()=>res.end());res.on('close',()=>{try{tr.kill()}catch(e){}});
+    return;
+  }
+  if(m==='GET'&&p==='/api/import-status')return send(res,200,Object.assign({},IMP,{empty:Object.keys(db.users).length===0}));
+  if(m==='POST'&&p==='/api/setup/import'){
+    if(Object.keys(db.users).length>0)return send(res,403,{error:'Server ini sudah punya akun. Hapus folder data lalu restart, atau impor lewat Panel Dev.'});
+    if(!HAS_TAR)return send(res,501,{error:'Perintah tar tidak tersedia di server ini'});
+    if(IMP.state==='running')return send(res,409,{error:'Impor sedang berjalan'});
+    const b=await body(req);let src;
+    try{src=new URL(String(b.url||'').trim())}catch(e){return send(res,400,{error:'Alamat server lama tidak valid'})}
+    if(!/^https?:$/.test(src.protocol))return send(res,400,{error:'Alamat harus diawali http:// atau https://'});
+    const tk=String(b.token||'').trim();
+    if(!/^[a-f0-9]{32}$/.test(tk))return send(res,400,{error:'Token tidak valid'});
+    runImport(src.origin,tk);
+    return send(res,202,{started:true});
+  }
   if(m==='GET'&&P[1]==='avatar'){
     const n=decodeURIComponent(P[2]||'').toLowerCase(),x=has(n)&&db.users[n];
     if(!x||!x.avatar||x.banned){res.writeHead(404,{'Cache-Control':'public,max-age=30'});return res.end()}
@@ -209,6 +263,25 @@ http.createServer(async(req,res)=>{try{
   if(p==='/api/admin/announce/delete'&&m==='POST'){
     if(!dv)return send(res,403,{error:'Khusus Dev'});
     const b=await body(req);db.announcements=db.announcements.filter(a=>a.id!==b.id);save();return send(res,200,{});
+  }
+  if(p==='/api/admin/export-token'&&m==='POST'){
+    if(!dv)return send(res,403,{error:'Khusus Dev'});
+    if(!HAS_TAR)return send(res,501,{error:'Perintah tar tidak tersedia di server ini'});
+    for(const [k,v] of EXP)if(v.exp<Date.now())EXP.delete(k);
+    const t=crypto.randomBytes(16).toString('hex');EXP.set(t,{exp:Date.now()+15*60000});
+    return send(res,200,{token:t});
+  }
+  if(p==='/api/admin/import'&&m==='POST'){
+    if(!dv)return send(res,403,{error:'Khusus Dev'});
+    if(!HAS_TAR)return send(res,501,{error:'Perintah tar tidak tersedia di server ini'});
+    if(IMP.state==='running')return send(res,409,{error:'Impor sedang berjalan'});
+    const b=await body(req);let src;
+    try{src=new URL(String(b.url||'').trim())}catch(e){return send(res,400,{error:'Alamat server lama tidak valid'})}
+    if(!/^https?:$/.test(src.protocol))return send(res,400,{error:'Alamat harus diawali http:// atau https://'});
+    const tk=String(b.token||'').trim();
+    if(!/^[a-f0-9]{32}$/.test(tk))return send(res,400,{error:'Token tidak valid'});
+    runImport(src.origin,tk);
+    return send(res,202,{started:true});
   }
   if(p==='/api/admin/stats'&&m==='GET'){
     if(!adm)return send(res,403,{error:'Khusus Dev atau Admin'});
